@@ -23,7 +23,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .meter>i{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--warning-color,#ffa600)}
 .tag{padding:2px 8px;border-radius:999px;border:1px solid var(--divider-color);font-size:11px}
 #c-auto{margin-top:6px}
-.banner .btn{margin-left:8px}.conn-actions{margin-top:0}.btn.power{min-width:72px}
+.banner .btn{margin-left:8px}.conn-actions{margin-top:0}.btn.power{min-width:72px;display:inline-flex;align-items:center;justify-content:center;gap:6px}.btn.power svg{width:18px;height:18px;flex:none;fill:currentColor}
 .banner.error{border-color:var(--error-color);color:var(--error-color)}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--divider-color);margin-bottom:16px}
 .tabs button{border:none;background:none;padding:10px 16px;color:var(--secondary-text-color);border-bottom:3px solid transparent;margin-bottom:-1px}
@@ -112,6 +112,9 @@ input.switch:focus-visible{outline:2px solid var(--primary-color);outline-offset
 @media (max-width:600px){main{padding:12px}.fields{grid-template-columns:1fr}}
 `;
 
+// The power symbol as a drawing: the ⏻ character is missing from many phone fonts.
+const POWER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.56 5.44l-1.45 1.45A5.97 5.97 0 0 1 18 12a6 6 0 0 1-12 0c0-2.17 1.16-4.06 2.88-5.12L7.44 5.44A7.96 7.96 0 0 0 4 12a8 8 0 0 0 16 0c0-2.72-1.36-5.12-3.44-6.56M13 3h-2v10h2"/></svg>';
+const powerLabel = (on) => `${POWER_ICON}<span>${on ? 'On' : on === false ? 'Off' : '?'}</span>`;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 
 class ClearOneMultiroomPanel extends HTMLElement {
@@ -287,7 +290,7 @@ class ClearOneMultiroomPanel extends HTMLElement {
     const pw = r.getElementById('power');
     pw.hidden = !power;
     if (power) {
-      pw.textContent = `⏻ ${power.on ? 'On' : power.on === false ? 'Off' : '?'}`;
+      pw.innerHTML = powerLabel(power.on);
       pw.classList.toggle('primary', power.on === true);
       pw.disabled = !!this._pending || power.on === null;
       pw.setAttribute('aria-label', `ClearOne and amplifier power: ${power.on ? 'on' : 'off'}`);
@@ -396,7 +399,7 @@ class ClearOneMultiroomPanel extends HTMLElement {
         box2.setAttribute('aria-label', `${u.name}: switch on and off together with the main unit`);
         box2.onchange = () => this._call('power_sync', {on: box2.checked}, 'power');
         const btn = document.createElement('button'); btn.className = 'btn power';
-        btn.textContent = `⏻ ${pw.on ? 'On' : pw.on === false ? 'Off' : '?'}`;
+        btn.innerHTML = powerLabel(pw.on);
         btn.classList.toggle('primary', pw.on === true);
         btn.disabled = !!this._pending || pw.on === null;
         btn.setAttribute('aria-label', `${u.name} power: ${pw.on ? 'on' : 'off'}`);
@@ -671,9 +674,9 @@ class ClearOneMultiroomPanel extends HTMLElement {
       body.append(
         select('Arylic media player', 'The LinkPlay entity of the Arylic (not Music Assistant\'s copy). Room speakers stream through it.', 'arylic_entity',
           st => st.entity_id.startsWith('media_player.') && !('stream_via' in st.attributes) && !('mass_player_type' in st.attributes)),
-        select('Power switch', 'The relay that switches the ClearOne and the amplifier. Needed for the ⏻ button and automatic power.', 'power_entity',
+        select('Power switch', 'The relay that switches the ClearOne and the amplifier. Needed for the power button and automatic power.', 'power_entity',
           st => /^(switch|input_boolean|light)\./.test(st.entity_id)),
-        select('Living room unit power switch', 'The relay of the second ClearOne. Adds its own ⏻ button and can switch on and off with the main unit.', 'power2_entity',
+        select('Living room unit power switch', 'The relay of the second ClearOne. Adds its own power button and can switch on and off with the main unit.', 'power2_entity',
           st => /^(switch|input_boolean|light)\./.test(st.entity_id)));
       body.insertAdjacentHTML('beforeend', '<p class="hint">Saving a change here reconnects the integration briefly (about a second).</p>');
     } else {

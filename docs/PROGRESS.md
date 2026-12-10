@@ -21,6 +21,7 @@ Updated 2026-10-16 (Europe/Brussels).
 | 11 | "Playing" indicator | Claude Code | Audio presence (`ADPRESENT`) every 3 s. |
 | 12 | Repository clean-up | Claude Code | Renamed client to `clearone-telnet.js`, removed obsolete template, rewrote docs, prepared for GitHub. |
 | 23 | Second unit: Living room and Turntable | Claude Code | Second 880T (#D1) over the expansion bus; Living room room (O13, stereo O1+O2 selectable); Turntable source (L9+L10); expansion routes set up; second power switch with "switch on with the main unit" (v0.4.0). |
+| 24 | Power icon on phones | Claude Code | The ⏻ character was missing from Android fonts; the power buttons now draw the icon (v0.4.1). |
 | 22 | Settings tabs | Claude Code | Rooms (show/hide, caps), Auto power, Devices, Connection in the panel; hidden rooms (v0.3.6). |
 | 21 | Mac app removed | Claude Code | Only the Home Assistant integration remains. |
 | 20 | Automatic power | Claude Code | Switch on with the Arylic or a room speaker, switch off after N minutes without sound (level threshold, ignored sources), countdown sensor (v0.3.5). |
