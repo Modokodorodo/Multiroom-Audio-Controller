@@ -383,7 +383,7 @@ class ClearOneMultiroomPanel extends HTMLElement {
     return o.length === 2 ? `Outputs ${o[0]} (L) + ${o[1]} (R)` : `Output ${o[0]}${o[0] === 13 ? ' · built-in amplifier' : ''}`;
   }
 
-  // One line per further unit: its state, its own power button and whether it follows the main unit.
+  // One line per further unit: its state and its own power button (following the main unit is in Settings → Power).
   _renderUnits(s, ready) {
     const box = this.shadowRoot.getElementById('units'), others = (s.units || []).filter(u => !u.main);
     box.hidden = !others.length;
@@ -393,11 +393,6 @@ class ClearOneMultiroomPanel extends HTMLElement {
       const state = !ready ? 'main unit not connected' : u.online ? 'on' : pw?.on ? 'starting up…' : pw?.on === false ? 'switched off' : 'not reachable';
       row.innerHTML = `<span class="u-name">${esc(u.name)}</span><span class="u-state">${esc(state)}</span>`;
       if (pw) {
-        const sync = document.createElement('label');
-        sync.innerHTML = '<input type="checkbox" class="switch"> Switch on with the main unit';
-        const box2 = sync.querySelector('input'); box2.checked = !!s.powerSync; box2.disabled = !!this._pending;
-        box2.setAttribute('aria-label', `${u.name}: switch on and off together with the main unit`);
-        box2.onchange = () => this._call('power_sync', {on: box2.checked}, 'power');
         const btn = document.createElement('button'); btn.className = 'btn power';
         btn.innerHTML = powerLabel(pw.on);
         btn.classList.toggle('primary', pw.on === true);
@@ -407,7 +402,7 @@ class ClearOneMultiroomPanel extends HTMLElement {
           if (pw.on && !confirm(`Switch off the ${u.name.toLowerCase()}? Its rooms go silent.`)) return;
           this._call('power', {on: !pw.on, unit: u.id}, 'power');
         };
-        row.append(sync, btn);
+        row.append(btn);
       }
       return row;
     }));
@@ -511,7 +506,7 @@ class ClearOneMultiroomPanel extends HTMLElement {
   // ---- Settings dialog -------------------------------------------------------------------------
   // Each tab edits a draft; Save sends only that tab's values (same storage as the integration's Configure).
   static TAB_KEYS = {rooms: ['hidden_rooms', 'caps', 'stereo_rooms'],
-    power: ['auto_on', 'hold_playback', 'auto_off', 'idle_minutes', 'sound_threshold_db', 'ignored_sources'],
+    power: ['auto_on', 'hold_playback', 'auto_off', 'idle_minutes', 'sound_threshold_db', 'ignored_sources', 'power_sync'],
     devices: ['arylic_entity', 'power_entity', 'power2_entity'], connection: []};
 
   _snapshot() {
@@ -624,6 +619,12 @@ class ClearOneMultiroomPanel extends HTMLElement {
         this._switchRow('Switch on when music starts', 'When the Arylic starts playing or a room speaker is used.', d.auto_on, v => { d.auto_on = v; }, dis),
         this._switchRow('Hold playback until ready', 'Pause the Arylic while the ClearOne starts, so the start of the music is not lost.', d.hold_playback, v => { d.hold_playback = v; }, dis),
         this._switchRow('Switch off when quiet', 'After the minutes below without sound.', d.auto_off, v => { d.auto_off = v; }, dis));
+      if ((s.units || []).some(u => !u.main)) {
+        const second = (s.units || []).find(u => !u.main), no2 = !s.settings.power2_entity;
+        body.append(this._switchRow(`${second.name}: switch on with the main unit`,
+          no2 ? 'Choose its power switch on the Devices tab first.' : 'Switches on and off together with the main unit. Off: only its own power button switches it.',
+          d.power_sync, v => { d.power_sync = v; }, dis || no2));
+      }
       const mins = document.createElement('div'); mins.className = 's-row';
       mins.innerHTML = `<span class="s-text"><span class="s-label">Minutes without sound</span><span class="s-help">Before switching off.</span></span>
         <span class="stepper"><button class="btn" data-d="-5" aria-label="5 minutes less">−</button><input type="number" min="1" max="480" step="1" aria-label="Minutes without sound"><button class="btn" data-d="5" aria-label="5 minutes more">+</button></span>`;
