@@ -14,6 +14,8 @@ The Home Assistant integration controls the real ClearOne CONVERGE Pro 880T and 
 
 **Milestone 16: power switch in the panel** (version 0.3.1). Options: `power_entity` (switch / input_boolean / light; the KinCony relay that powers the ClearOne and the amplifier). Panel: ⏻ button with confirmation on switch-off, "switched off" banner with Turn on, "starting up" while connecting. `clearone_multiroom/power` calls homeassistant.turn_on/off, then `device.kick()` retries every 5 s for 3 minutes. Panel subscriptions are now held at hass level and look the device up on every push, so the panel keeps working after the entry reloads. A tests-found bug (state listener without @callback ran in a worker thread) was fixed before release. 9 device + 6 HA tests pass. Not tested with the real relay.
 
+**Version 0.4.3 (2026-12-10):** integration icon in `custom_components/clearone_multiroom/brand/` (icon.png 256 px, icon@2x.png 512 px; a rack DSP with level meters feeding three room speakers, own drawing, no ClearOne logo). Home Assistant 2026.3+ shows local brand images.
+
 **Version 0.4.2 (2026-12-10):** the Living room unit's "switch on with the main unit" switch moved from the unit bar to Settings → Auto power (saved with Save, admin only); the unit bar keeps its state and power button.
 
 **Version 0.4.1 (2026-12-10):** the power buttons draw their icon instead of using the ⏻ character, which phone fonts (Android) showed as an empty box.
