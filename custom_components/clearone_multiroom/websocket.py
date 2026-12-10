@@ -10,9 +10,11 @@ from homeassistant.core import HomeAssistant, callback
 
 from .clearone import ClearOneError
 from .const import (
-    DEFAULTS, DOMAIN, OPT_ARYLIC_ENTITY, OPT_AUTO_OFF, OPT_AUTO_ON, OPT_HIDDEN_ROOMS, OPT_HOLD_PLAYBACK,
-    OPT_IDLE_MINUTES, OPT_IGNORED_SOURCES, OPT_POWER_ENTITY, OPT_THRESHOLD, ROOMS, SOURCES,
+    DEFAULTS, DOMAIN, MAIN_UNIT, OPT_ARYLIC_ENTITY, OPT_AUTO_OFF, OPT_AUTO_ON, OPT_HIDDEN_ROOMS, OPT_HOLD_PLAYBACK,
+    OPT_IDLE_MINUTES, OPT_IGNORED_SOURCES, OPT_POWER2_ENTITY, OPT_POWER_ENTITY, OPT_POWER_SYNC, OPT_STEREO_ROOMS,
+    OPT_THRESHOLD, ROOMS, SECOND_UNIT, SOURCES,
 )
+ENTITY_OPTIONS = (OPT_ARYLIC_ENTITY, OPT_POWER_ENTITY, OPT_POWER2_ENTITY)
 from .device import MultiroomDevice
 
 
@@ -27,8 +29,7 @@ def _settings(hass: HomeAssistant) -> dict[str, Any]:
     """The integration options as the panel's Settings dialog edits them (same storage as Configure)."""
     entry = _entry(hass)
     opts = entry.options if entry else {}
-    return {**{k: opts.get(k, v) for k, v in DEFAULTS.items()},
-            OPT_ARYLIC_ENTITY: opts.get(OPT_ARYLIC_ENTITY), OPT_POWER_ENTITY: opts.get(OPT_POWER_ENTITY)}
+    return {**{k: opts.get(k, v) for k, v in DEFAULTS.items()}, **{k: opts.get(k) for k in ENTITY_OPTIONS}}
 
 
 def _device(hass: HomeAssistant) -> MultiroomDevice | None:
@@ -43,7 +44,7 @@ def _device(hass: HomeAssistant) -> MultiroomDevice | None:
 def async_register_commands(hass: HomeAssistant) -> None:
     if hass.data.get(f"{DOMAIN}_ws"):
         return
-    for handler in (ws_settings, ws_connection, ws_power, ws_subscribe, ws_room, ws_input, ws_cap, ws_scene_save, ws_scene_update, ws_scene_delete, ws_scene_apply):
+    for handler in (ws_settings, ws_connection, ws_power, ws_power_sync, ws_subscribe, ws_room, ws_input, ws_cap, ws_scene_save, ws_scene_update, ws_scene_delete, ws_scene_apply):
         websocket_api.async_register_command(hass, handler)
     hass.data[f"{DOMAIN}_ws"] = True
 
@@ -51,13 +52,20 @@ def async_register_commands(hass: HomeAssistant) -> None:
 SUBSCRIBERS = f"{DOMAIN}_ws_subscribers"
 
 
-def _power(hass: HomeAssistant, device: MultiroomDevice) -> dict[str, Any] | None:
-    entity = device.power_entity
+def _power(hass: HomeAssistant, device: MultiroomDevice, entity: str | None = None) -> dict[str, Any] | None:
+    entity = entity or device.power_entity
     if not entity:
         return None
     st = hass.states.get(entity)
     return {"entity": entity, "name": st.attributes.get("friendly_name", entity) if st else entity,
             "on": st.state == "on" if st and st.state in ("on", "off") else None}
+
+
+def _power_state(hass: HomeAssistant, device: MultiroomDevice) -> dict[str, Any]:
+    entry = _entry(hass)
+    sync = entry.options.get(OPT_POWER_SYNC, DEFAULTS[OPT_POWER_SYNC]) if entry else DEFAULTS[OPT_POWER_SYNC]
+    second = _power(hass, device, device.power2_entity) if device.power2_entity else None
+    return {"power": _power(hass, device), "power2": second and {**second, "unit": SECOND_UNIT}, "powerSync": sync}
 
 
 @callback
@@ -80,7 +88,7 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
         current = _device(hass)  # looked up each time, so the panel keeps working after a reload
         if current is not None:
             connection.send_message(websocket_api.event_message(msg["id"], {
-                **current.state(), "power": _power(hass, current), "settings": _settings(hass),
+                **current.state(), **_power_state(hass, current), "settings": _settings(hass),
                 "isAdmin": bool(connection.user and connection.user.is_admin)}))
 
     subscribers = hass.data.setdefault(SUBSCRIBERS, set())
@@ -90,22 +98,41 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
     forward()
 
 
-@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/power", vol.Required("on"): bool})
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/power", vol.Required("on"): bool,
+    vol.Optional("unit", default=MAIN_UNIT): vol.In([MAIN_UNIT, SECOND_UNIT]),
+})
 @websocket_api.async_response
 async def ws_power(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """Switch the ClearOne and amplifier power (the configured switch entity)."""
+    """Switch a unit's power: the main ClearOne and amplifier, or the second unit (the configured switches).
+    The second unit following the main one (power sync) is done by the automatic power logic."""
     device = _device(hass)
-    if device is None or not device.power_entity:
-        connection.send_error(msg["id"], "not_configured", "No power switch configured (integration options)")
+    entity = device and (device.power_entity if msg["unit"] == MAIN_UNIT else device.power2_entity)
+    if device is None or not entity:
+        connection.send_error(msg["id"], "not_configured", "No power switch configured (Settings → Devices)")
         return
     try:
         await hass.services.async_call("homeassistant", "turn_on" if msg["on"] else "turn_off",
-                                       {"entity_id": device.power_entity}, blocking=True)
+                                       {"entity_id": entity}, blocking=True)
     except Exception as err:  # noqa: BLE001 - report any service failure to the panel
         connection.send_error(msg["id"], "failed", str(err))
         return
-    if msg["on"]:
+    if msg["on"] and msg["unit"] == MAIN_UNIT:
         device.kick()
+    elif msg["on"]:
+        device.unit_powered(msg["unit"], True)
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/power_sync", vol.Required("on"): bool})
+@callback
+def ws_power_sync(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Whether the second unit switches on and off with the main unit (a panel switch, for every user)."""
+    entry = _entry(hass)
+    if entry is None:
+        connection.send_error(msg["id"], "not_loaded", "ClearOne Multiroom is not loaded")
+        return
+    hass.config_entries.async_update_entry(entry, options={**entry.options, OPT_POWER_SYNC: msg["on"]})
     connection.send_result(msg["id"])
 
 
@@ -254,6 +281,9 @@ SETTINGS_SCHEMA = vol.Schema({
     vol.Optional(OPT_HIDDEN_ROOMS): [vol.In([r["id"] for r in ROOMS])],
     vol.Optional(OPT_ARYLIC_ENTITY): vol.Any(None, "", vol.Match(r"^media_player\.[a-z0-9_]+$")),
     vol.Optional(OPT_POWER_ENTITY): vol.Any(None, "", vol.Match(r"^(switch|input_boolean|light)\.[a-z0-9_]+$")),
+    vol.Optional(OPT_POWER2_ENTITY): vol.Any(None, "", vol.Match(r"^(switch|input_boolean|light)\.[a-z0-9_]+$")),
+    vol.Optional(OPT_POWER_SYNC): bool,
+    vol.Optional(OPT_STEREO_ROOMS): [vol.In([r["id"] for r in ROOMS if r.get("stereoOutputs")])],
     vol.Optional("caps"): {vol.In([r["id"] for r in ROOMS]): vol.Coerce(float)},
 })
 
@@ -280,7 +310,7 @@ def ws_settings(hass: HomeAssistant, connection: websocket_api.ActiveConnection,
         return
     options = {**entry.options}
     for key, value in values.items():
-        if key in (OPT_ARYLIC_ENTITY, OPT_POWER_ENTITY) and not value:
+        if key in ENTITY_OPTIONS and not value:
             options.pop(key, None)
         else:
             options[key] = value

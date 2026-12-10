@@ -1,4 +1,4 @@
-"""Telnet client for the ClearOne CONVERGE Pro 880T.
+"""Telnet client for the ClearOne CONVERGE Pro 880T (one session reaches every unit on the expansion bus).
 
 No Home Assistant imports, so it can be tested on its own. Every outgoing command must
 fully match an explicit whitelist: QUERY for reads, WRITE for the few settings the
@@ -10,16 +10,29 @@ import asyncio
 import re
 
 _CH = r"(?:[1-9]|1[0-2])"
+_OUT = r"(?:[1-9]|1[0-3])"  # 13 = built-in power amplifier
+_DB = r"-?[0-9]{1,2}\.[0-9] A"
 QUERY = re.compile(
-    rf"#D[0-9AB] (?:VER|DID|ADPRESENT|(?:GAIN|MUTE) {_CH} O|GAIN {_CH} [ML]|(?:AGC|AGCSET) {_CH} [ML]"
-    rf"|LVL {_CH} [ML] I|MTRX {_CH} [ML] {_CH} O|MTRX [A-H] P {_CH} O|LABEL {_CH} [OML] 0)"
+    rf"#D[0-9AB] (?:VER|DID|ADPRESENT|(?:GAIN|MUTE) {_OUT} O|GAIN {_CH} [ML]|(?:AGC|AGCSET) {_CH} [ML]"
+    rf"|LVL {_CH} [ML] I|MTRX {_CH} [ML] {_OUT} O|MTRX [A-H] P {_OUT} O|MTRX [O-Z] E {_OUT} O|LABEL {_OUT} O 0"
+    rf"|LABEL {_CH} [ML] 0)"
 )
-WRITE = re.compile(
-    r"#D[0-9AB] (?:GAIN [1-6] O -?[0-9]{1,2}\.[0-9] A|MUTE [1-6] O [01]"
-    r"|MTRX A P [1-6] O [01]|MTRX [34] M [1-6] O [03]"
-    r"|GAIN [1-4] M -?[0-9]{1,2}\.[0-9] A|AGC [1-4] M [01]"
-    r"|AGCSET [1-4] M -?[0-9]{1,2} -?[0-9]{1,2} [0-9]{1,2}\.[0-9]{2} [0-9]{1,2}\.[0-9]{2})"
-)
+
+
+def write_pattern(main: str = "0", second: str = "1") -> re.Pattern[str]:
+    """The few settings the integration may change, per unit (device ID on the expansion bus)."""
+    return re.compile(
+        rf"#D{main} (?:GAIN [1-6] O {_DB}|MUTE [1-6] O [01]"
+        rf"|MTRX A P [1-6] O [01]|MTRX [34] M [1-6] O [03]|MTRX U E [1-6] O [01]"
+        rf"|GAIN [1-4] M {_DB}|AGC [1-4] M [01]"
+        r"|AGCSET [1-4] M -?[0-9]{1,2} -?[0-9]{1,2} [0-9]{1,2}\.[0-9]{2} [0-9]{1,2}\.[0-9]{2})"
+        # Second unit: Living room outputs (13 mono, 1+2 stereo), sources via expansion and the turntable.
+        rf"|#D{second} (?:GAIN (?:1|2|13) O {_DB}|MUTE (?:1|2|13) O [01]"
+        rf"|MTRX [PQRT] E (?:1|2|13) O [01]|MTRX (?:9|10) L (?:1|2|13) O [01]|GAIN (?:9|10) L {_DB})"
+    )
+
+
+WRITE = write_pattern()
 
 IAC, DONT, DO, WONT, WILL, SB, SE = 255, 254, 253, 252, 251, 250, 240
 MAX_BUFFER = 16384
@@ -36,8 +49,10 @@ class ClearOneAuthError(ClearOneError):
 class ClearOneTelnet:
     """One authenticated Telnet session. Requests are serialized."""
 
-    def __init__(self, host: str, port: int = 23, timeout: float = 3.0) -> None:
+    def __init__(self, host: str, port: int = 23, timeout: float = 3.0,
+                 write_re: re.Pattern[str] = WRITE) -> None:
         self.host, self.port, self.timeout = host, port, timeout
+        self._write_re = write_re
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._text = ""
@@ -97,7 +112,7 @@ class ClearOneTelnet:
 
     async def write(self, command: str) -> None:
         """Send a whitelisted write once. Callers must confirm it with a separate query."""
-        if not WRITE.fullmatch(command):
+        if not self._write_re.fullmatch(command):
             raise ClearOneError(f"Refused write: {command[:40]}")
         async with self._lock:
             self._text = ""

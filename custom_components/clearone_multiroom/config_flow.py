@@ -17,7 +17,8 @@ from homeassistant.helpers.selector import (
 from .clearone import ClearOneAuthError, ClearOneError, ClearOneTelnet
 from .const import (
     CONF_DEVICE_ID, DEFAULTS, DOMAIN, OPT_ARYLIC_ENTITY, OPT_AUTO_OFF, OPT_AUTO_ON, OPT_HOLD_PLAYBACK,
-    OPT_HIDDEN_ROOMS, OPT_IDLE_MINUTES, OPT_IGNORED_SOURCES, OPT_POWER_ENTITY, OPT_THRESHOLD, ROOMS, SOURCES,
+    OPT_HIDDEN_ROOMS, OPT_IDLE_MINUTES, OPT_IGNORED_SOURCES, OPT_POWER2_ENTITY, OPT_POWER_ENTITY, OPT_POWER_SYNC,
+    OPT_STEREO_ROOMS, OPT_THRESHOLD, ROOMS, SOURCES,
 )
 
 
@@ -94,7 +95,7 @@ class MultiroomOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             options = {**self.config_entry.options}  # keep caps and scenes
-            for key in (OPT_ARYLIC_ENTITY, OPT_POWER_ENTITY):
+            for key in (OPT_ARYLIC_ENTITY, OPT_POWER_ENTITY, OPT_POWER2_ENTITY):
                 if user_input.get(key):
                     options[key] = user_input[key]
                 else:
@@ -113,6 +114,9 @@ class MultiroomOptionsFlow(OptionsFlow):
                 EntitySelector(EntitySelectorConfig(domain="media_player", exclude_entities=own)),
             vol.Optional(OPT_POWER_ENTITY, description={"suggested_value": self.config_entry.options.get(OPT_POWER_ENTITY)}):
                 EntitySelector(EntitySelectorConfig(domain=["switch", "input_boolean", "light"])),
+            vol.Optional(OPT_POWER2_ENTITY, description={"suggested_value": self.config_entry.options.get(OPT_POWER2_ENTITY)}):
+                EntitySelector(EntitySelectorConfig(domain=["switch", "input_boolean", "light"])),
+            vol.Required(OPT_POWER_SYNC, default=opt(OPT_POWER_SYNC)): BooleanSelector(),
             vol.Required(OPT_AUTO_ON, default=opt(OPT_AUTO_ON)): BooleanSelector(),
             vol.Required(OPT_HOLD_PLAYBACK, default=opt(OPT_HOLD_PLAYBACK)): BooleanSelector(),
             vol.Required(OPT_AUTO_OFF, default=opt(OPT_AUTO_OFF)): BooleanSelector(),
@@ -126,5 +130,8 @@ class MultiroomOptionsFlow(OptionsFlow):
             vol.Required(OPT_HIDDEN_ROOMS, default=opt(OPT_HIDDEN_ROOMS)): SelectSelector(SelectSelectorConfig(
                 options=[{"value": r["id"], "label": r["name"]} for r in ROOMS], multiple=True,
                 mode=SelectSelectorMode.LIST)),
+            vol.Required(OPT_STEREO_ROOMS, default=opt(OPT_STEREO_ROOMS)): SelectSelector(SelectSelectorConfig(
+                options=[{"value": r["id"], "label": f"{r['name']} (outputs {' + '.join(map(str, r['stereoOutputs']))})"}
+                         for r in ROOMS if r.get("stereoOutputs")], multiple=True, mode=SelectSelectorMode.LIST)),
         })
         return self.async_show_form(step_id="init", data_schema=schema)

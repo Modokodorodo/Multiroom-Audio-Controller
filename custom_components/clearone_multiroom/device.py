@@ -1,7 +1,11 @@
-"""Room/source model and connection lifecycle for the ClearOne. No Home Assistant imports.
+"""Unit/room/source model and connection lifecycle for the ClearOne. No Home Assistant imports.
 
 Every change is validated, sent once through the whitelisted client, and confirmed by an
 independent readback. Nothing is retried or replayed after a reconnect.
+
+All units on the expansion bus are reached through the one Telnet session to the main unit
+(`#D<id> ...`). A second unit that does not answer (switched off) is marked offline: its rooms
+and inputs become unavailable, but the connection and the main unit's rooms keep working.
 """
 from __future__ import annotations
 
@@ -13,8 +17,8 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
-from .clearone import ClearOneError, ClearOneTelnet
-from .const import INPUT_GAIN_RANGE, ROOMS, SOURCES
+from .clearone import ClearOneError, ClearOneTelnet, write_pattern
+from .const import INPUT_GAIN_RANGE, MAIN_UNIT, ROOMS, SOURCES, UNITS
 
 _LOGGER = logging.getLogger(__name__)
 _GAIN = re.compile(r"(-?[0-9]+(?:\.[0-9]+)?) A")
@@ -24,6 +28,7 @@ DEFAULT_THRESHOLD_DB = -45.0
 FULL_REFRESH_S = 15
 PRESENCE_S = 3
 HARD_MAX_CAP_DB = 0.0
+UNIT_RECHECK_S = 30  # how often an offline second unit is asked again
 
 
 def _now() -> str:
@@ -35,13 +40,22 @@ class MultiroomDevice:
 
     def __init__(self, host: str, port: int, user: str, password: str, device_id: str = "0",
                  caps: dict[str, float] | None = None, scenes: list[dict[str, Any]] | None = None,
-                 timeout: float = 3.0,
+                 timeout: float = 3.0, stereo_rooms: list[str] | None = None,
                  client_factory: Callable[[], ClearOneTelnet] | None = None) -> None:
         self.host, self.port, self.user, self.password, self.id = host, port, user, password, device_id
         self.timeout = timeout
-        self.rooms = [dict(r, maxDb=(caps or {}).get(r["id"], r["maxDb"])) for r in ROOMS]
+        self.units = [dict(u, deviceId=device_id if u["id"] == MAIN_UNIT else u["deviceId"]) for u in UNITS]
+        # Second units: None = not asked yet, False = did not answer (switched off), True = answering.
+        self.unit_online: dict[str, bool | None] = {u["id"]: None for u in self.units}
+        self._unit_check_at: dict[str, float] = {}
+        self.room_state: dict[str, dict[str, Any]] = {}
+        self.rooms = [dict(r, maxDb=(caps or {}).get(r["id"], r["maxDb"]), monoOutputs=list(r["outputs"]))
+                      for r in ROOMS]
+        self.set_stereo_rooms(stereo_rooms or [])
         self.sources = [dict(s) for s in SOURCES]
-        self._client_factory = client_factory or (lambda: ClearOneTelnet(host, port, timeout))
+        second = next((u["deviceId"] for u in self.units if u["id"] != MAIN_UNIT), "1")
+        write_re = write_pattern(device_id, second)
+        self._client_factory = client_factory or (lambda: ClearOneTelnet(host, port, timeout, write_re))
         self.client: ClearOneTelnet | None = None
         self.status = "disconnected"
         self.error: str | None = None
@@ -49,7 +63,6 @@ class MultiroomDevice:
         self.updated_at: str | None = None
         self.next_retry_at: str | None = None
         self.presence_bits: int | None = None
-        self.room_state: dict[str, dict[str, Any]] = {}
         self.input_state: dict[str, dict[str, Any]] = {}
         self._listeners: list[Callable[[], None]] = []
         self._level_listeners: list[Callable[[], None]] = []
@@ -65,8 +78,9 @@ class MultiroomDevice:
         self.paused = False
         self._restart = False
         self.power_entity: str | None = None  # set by the integration; shown in the panel
+        self.power2_entity: str | None = None  # the second unit's relay
         self.auto_off_info: dict[str, Any] | None = None  # set by the integration's auto-power logic
-        self.ensure_power: Callable[[], Any] | None = None  # set when auto power is configured
+        self.ensure_power: Callable[[str], Any] | None = None  # set when auto power is configured; takes a unit id
         self.on_caps_changed: Callable[[dict[str, float]], None] | None = None
         self.scenes: list[dict[str, Any]] = [dict(sc) for sc in (scenes or [])]
         self.on_scenes_changed: Callable[[list[dict[str, Any]]], None] | None = None
@@ -162,7 +176,95 @@ class MultiroomDevice:
     def kick(self) -> None:
         """Power was just switched on: retry now and every 5 s for 3 minutes while the ClearOne boots."""
         self._fast_until = asyncio.get_running_loop().time() + 180
+        self._unit_check_at.clear()  # ask offline units again at the next refresh
         self._wake.set()
+
+    # ---- units ---------------------------------------------------------------------------------
+    def unit(self, unit_id: str) -> dict[str, Any]:
+        return next(u for u in self.units if u["id"] == unit_id)
+
+    def online(self, unit_id: str) -> bool:
+        """The unit answers: the main unit when connected, a second unit when it answered its last query."""
+        if self.status != "ready":
+            return False
+        return unit_id == MAIN_UNIT or self.unit_online.get(unit_id) is True
+
+    def unit_powered(self, unit_id: str, on: bool) -> None:
+        """The second unit's power switch changed: off = offline at once (no waiting for timeouts);
+        on = ask it again at every refresh while it boots."""
+        if unit_id == MAIN_UNIT:
+            return
+        if on:
+            self._unit_check_at.pop(unit_id, None)
+            self._fast_until = max(self._fast_until, asyncio.get_running_loop().time() + 180)
+            self._wake.set()
+        elif self.unit_online.get(unit_id) is not False:
+            self._unit_lost(unit_id)
+            self._notify()
+
+    def _unit_lost(self, unit_id: str) -> None:
+        if self.unit_online.get(unit_id) is not False:
+            _LOGGER.info("ClearOne %s does not answer (switched off?)", self.unit(unit_id)["name"])
+        self.unit_online[unit_id] = False
+        self._unit_check_at[unit_id] = asyncio.get_running_loop().time() + UNIT_RECHECK_S
+        for room in self.rooms:
+            if room["unit"] == unit_id:
+                self.room_state.pop(room["id"], None)
+        for src in self.sources:
+            if any(i["unit"] == unit_id for i in src["inputs"]):
+                self.input_state.pop(src["id"], None)
+                self.levels.pop(src["id"], None)
+
+    async def _check_units(self) -> None:
+        """Ask each second unit for VER: at every refresh while it answers or after power-on, otherwise every 30 s."""
+        now = asyncio.get_running_loop().time()
+        for u in self.units:
+            if u["id"] == MAIN_UNIT:
+                continue
+            if self.unit_online[u["id"]] is False and now < self._unit_check_at.get(u["id"], 0):
+                continue
+            try:
+                await self._q("VER", u["id"])
+            except ClearOneError:
+                self._require_session()
+                self._unit_lost(u["id"])
+                continue
+            if self.unit_online[u["id"]] is not True:
+                _LOGGER.info("ClearOne %s answers", u["name"])
+            self.unit_online[u["id"]] = True
+
+    def _require_session(self) -> None:
+        """A failed query to a second unit is that unit's problem only while the session itself is alive."""
+        if self.client is None or not self.client.connected:
+            raise ClearOneError("Connection closed")
+
+    # ---- rooms: outputs and crosspoints --------------------------------------------------------
+    def set_stereo_rooms(self, room_ids: list[str]) -> bool:
+        """Use the stereo outputs of these rooms (others: mono). Returns True when an output changed."""
+        changed = False
+        for room in self.rooms:
+            outs = room["stereoOutputs"] if room["id"] in room_ids and room.get("stereoOutputs") else room["monoOutputs"]
+            if outs != room["outputs"]:
+                room["outputs"] = list(outs)
+                self.room_state.pop(room["id"], None)  # read again on the new outputs
+                changed = True
+        return changed
+
+    @staticmethod
+    def crosspoints(room: dict[str, Any], src: dict[str, Any]) -> list[tuple[str, int]]:
+        """The matrix crosspoints (query text, on-value) that play this source in this room.
+        Mono room: every leg of the source into the one output (L+R summed). Stereo room: left into the
+        first output, right into the second (a mono source into both)."""
+        feed = src["feeds"].get(room["unit"])
+        if not feed:
+            return []
+        outs = room["outputs"]
+        if len(outs) == 1:
+            pairs = [(leg, outs[0]) for leg in ([feed["mono"]] if "mono" in feed else [feed["left"], feed["right"]])]
+        else:
+            left, right = (feed["mono"], feed["mono"]) if "mono" in feed else (feed["left"], feed["right"])
+            pairs = [(left, outs[0]), (right, outs[1])]
+        return [(f"MTRX {leg['channel']} {leg['group']} {out} O", leg["on"]) for leg, out in pairs]
 
     async def connect(self) -> None:
         self.close()
@@ -187,10 +289,10 @@ class MultiroomDevice:
         self.status, self.error = "error", str(err) or err.__class__.__name__
 
     # ---- reads -------------------------------------------------------------------------------
-    async def _q(self, cmd: str) -> str:
+    async def _q(self, cmd: str, unit: str = MAIN_UNIT) -> str:
         if self.client is None:
             raise ClearOneError("Not connected")
-        return await self.client.query(f"#D{self.id} {cmd}")
+        return await self.client.query(f"#D{self.unit(unit)['deviceId']} {cmd}")
 
     async def _presence(self) -> None:
         bits = int((await self._q("ADPRESENT")).split(" ")[0])
@@ -203,14 +305,28 @@ class MultiroomDevice:
         for src in self.sources:
             vals = []
             for i in src["inputs"]:
-                v = await self._q(f"LVL {i['channel']} {i['group']} I")
+                if not self._unit_ok(i["unit"]):
+                    continue
+                try:
+                    v = await self._q(f"LVL {i['channel']} {i['group']} I", i["unit"])
+                except ClearOneError:
+                    if i["unit"] == MAIN_UNIT:
+                        raise
+                    self._require_session()
+                    self._unit_lost(i["unit"])
+                    continue
                 if not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", v):
                     raise ClearOneError(f"Unparseable level for {i['group']}{i['channel']}")
                 vals.append(float(v))
-            levels[src["id"]] = max(vals)
+            if vals:
+                levels[src["id"]] = max(vals)
         self.levels = levels
         if any(self.has_sound(s) for s in self.monitored_sources()):
             self.last_sound_at = datetime.now(timezone.utc)
+
+    def _unit_ok(self, unit_id: str) -> bool:
+        """Query this unit now? (Inside a refresh/poll, before status is 'ready'.)"""
+        return unit_id == MAIN_UNIT or self.unit_online.get(unit_id) is True
 
     def has_sound(self, source_id: str) -> bool:
         level = self.levels.get(source_id)
@@ -223,7 +339,7 @@ class MultiroomDevice:
             if src["id"] in self.ignored_sources:
                 continue
             for st in self.room_state.values():
-                if st["routes"].get(src["id"]) and not st["muted"]:
+                if st["routes"].get(src["id"]) and not st["muted"]:  # rooms of an offline unit are not in room_state
                     out.append(src["id"])
                     break
         return out
@@ -232,50 +348,88 @@ class MultiroomDevice:
         if self._op.locked():
             return
         async with self._op:
-            before = (self.presence_bits, {k: self.has_sound(k) for k in self.levels})
+            before = (self.presence_bits, {k: self.has_sound(k) for k in self.levels}, dict(self.unit_online))
             await self._presence()
             await self._levels()
-        after = (self.presence_bits, {k: self.has_sound(k) for k in self.levels})
+        after = (self.presence_bits, {k: self.has_sound(k) for k in self.levels}, dict(self.unit_online))
         self._notify(levels_only=after == before)
 
     async def refresh(self) -> None:
-        """Read everything the integration shows (about 30 queries; VER doubles as heartbeat)."""
+        """Read everything the integration shows (VER doubles as heartbeat). Rooms and inputs of a second
+        unit that does not answer are left out."""
         async with self._op:
             self.firmware = await self._q("VER")
             await self._presence()
+            await self._check_units()
             rooms: dict[str, dict[str, Any]] = {}
             for room in self.rooms:
-                ch = room["output"]
-                gain = _GAIN.fullmatch(await self._q(f"GAIN {ch} O"))
-                mute = await self._q(f"MUTE {ch} O")
-                if not gain or mute not in ("0", "1"):
-                    raise ClearOneError(f"Unparseable gain/mute for output {ch}")
-                routes = {}
-                for src in self.sources:
-                    m = await self._q(f"MTRX {src['channel']} {src['group']} {ch} O")
-                    if not re.fullmatch(r"[0-6]", m):
-                        raise ClearOneError("Unparseable matrix reply")
-                    routes[src["id"]] = int(m)
-                rooms[room["id"]] = {"label": await self._q(f"LABEL {ch} O 0"), "gainDb": float(gain[1]),
-                                     "muted": mute == "1", "routes": routes}
+                st = await self._on_unit(room["unit"], self._read_room(room))
+                if st is not None:
+                    rooms[room["id"]] = st
             inputs: dict[str, dict[str, Any]] = {}
             for src in self.sources:
-                channels = []
-                for inp in src["inputs"]:
-                    c, g = inp["channel"], inp["group"]
-                    gain = _GAIN.fullmatch(await self._q(f"GAIN {c} {g}"))
-                    agc = await self._q(f"AGC {c} {g}")
-                    st = _AGCSET.fullmatch(await self._q(f"AGCSET {c} {g}"))
-                    if not gain or agc not in ("0", "1") or not st:
-                        raise ClearOneError(f"Unparseable input settings for {g}{c}")
-                    channels.append({"channel": c, "group": g, "gainDb": float(gain[1]), "agc": agc == "1",
-                                     "agcSettings": {"thresholdDb": float(st[1]), "targetDb": float(st[2]),
-                                                     "responseS": float(st[3]), "maxGainDb": float(st[4])}})
-                inputs[src["id"]] = {"channels": channels}
+                st = await self._on_unit(src["inputs"][0]["unit"], self._read_input(src))
+                if st is not None:
+                    inputs[src["id"]] = st
             self.room_state, self.input_state = rooms, inputs
             await self._levels()
             self.status, self.error, self.next_retry_at, self.updated_at = "ready", None, None, _now()
         self._notify()
+
+    async def _on_unit(self, unit: str, coro):
+        """Run reads for one unit. A second unit that is offline (or stops answering) gives None."""
+        if not self._unit_ok(unit):
+            coro.close()
+            return None
+        if unit == MAIN_UNIT:
+            return await coro
+        try:
+            return await coro
+        except ClearOneError:
+            self._require_session()
+            self._unit_lost(unit)
+            return None
+
+    async def _read_room(self, room: dict[str, Any]) -> dict[str, Any]:
+        unit, gains, mutes = room["unit"], [], []
+        for ch in room["outputs"]:
+            gain = _GAIN.fullmatch(await self._q(f"GAIN {ch} O", unit))
+            mute = await self._q(f"MUTE {ch} O", unit)
+            if not gain or mute not in ("0", "1"):
+                raise ClearOneError(f"Unparseable gain/mute for output {ch}")
+            gains.append(float(gain[1]))
+            mutes.append(mute == "1")
+        routes, xps = {}, {}
+        for src in self.sources:
+            vals = []
+            for q, _on in self.crosspoints(room, src):
+                m = await self._q(q, unit)
+                if not re.fullmatch(r"[0-6]", m):
+                    raise ClearOneError("Unparseable matrix reply")
+                vals.append(int(m))
+            xps[src["id"]] = vals
+            routes[src["id"]] = any(vals)  # on when any of its crosspoints is on
+        # Stereo: the left output's volume is shown; any muted side shows the room as muted.
+        return {"label": await self._q(f"LABEL {room['outputs'][0]} O 0", unit), "gainDb": gains[0],
+                "muted": any(mutes), "routes": routes, "crosspoints": xps}
+
+    async def _read_input(self, src: dict[str, Any]) -> dict[str, Any]:
+        channels = []
+        for inp in src["inputs"]:
+            c, g, unit = inp["channel"], inp["group"], inp["unit"]
+            gain = _GAIN.fullmatch(await self._q(f"GAIN {c} {g}", unit))
+            if not gain:
+                raise ClearOneError(f"Unparseable input gain for {g}{c}")
+            ch = {"channel": c, "group": g, "gainDb": float(gain[1]), "agc": None, "agcSettings": None}
+            if src.get("agc", True):
+                agc = await self._q(f"AGC {c} {g}", unit)
+                st = _AGCSET.fullmatch(await self._q(f"AGCSET {c} {g}", unit))
+                if agc not in ("0", "1") or not st:
+                    raise ClearOneError(f"Unparseable input settings for {g}{c}")
+                ch.update(agc=agc == "1", agcSettings={"thresholdDb": float(st[1]), "targetDb": float(st[2]),
+                                                      "responseS": float(st[3]), "maxGainDb": float(st[4])})
+            channels.append(ch)
+        return {"channels": channels}
 
     # ---- derived state -------------------------------------------------------------------------
     def present(self, source_id: str) -> bool | None:
@@ -285,10 +439,10 @@ class MultiroomDevice:
             return None
         if source_id in self.levels:
             return self.has_sound(source_id)
-        if self.presence_bits is None:
-            return None
         src = next((s for s in self.sources if s["id"] == source_id), None)
-        return bool(src) and any((self.presence_bits >> (i["channel"] - 1)) & 1 for i in src["inputs"])
+        if self.presence_bits is None or not src or any(i["unit"] != MAIN_UNIT for i in src["inputs"]):
+            return None  # the presence bitmap only covers the main unit's inputs
+        return any((self.presence_bits >> (i["channel"] - 1)) & 1 for i in src["inputs"])
 
     def room(self, room_id: str) -> dict[str, Any]:
         room = next((r for r in self.rooms if r["id"] == room_id), None)
@@ -296,10 +450,13 @@ class MultiroomDevice:
             raise ClearOneError("Unknown room")
         st = self.room_state.get(room_id)
         mix = [{"id": s["id"], "name": s["name"], "on": bool(st and st["routes"][s["id"]]),
-                "present": self.present(s["id"])} for s in self.sources]
+                "present": self.present(s["id"])} for s in self.sources if s["feeds"].get(room["unit"])]
         muted = st["muted"] if st else None
-        return {"id": room_id, "name": room["name"], "output": room["output"], "minDb": room["minDb"],
-                "hidden": room_id in self.hidden_rooms,
+        return {"id": room_id, "name": room["name"], "output": room["outputs"][0], "outputs": list(room["outputs"]),
+                "stereo": len(room["outputs"]) == 2, "canStereo": bool(room.get("stereoOutputs")),
+                "monoOutputs": room["monoOutputs"], "stereoOutputs": room.get("stereoOutputs"),
+                "unit": room["unit"], "unitName": self.unit(room["unit"])["name"], "online": self.online(room["unit"]),
+                "minDb": room["minDb"], "hidden": room_id in self.hidden_rooms,
                 "maxDb": room["maxDb"], "deviceLabel": st and st["label"], "gainDb": st and st["gainDb"],
                 "muted": muted, "mix": mix,
                 "playing": [] if muted or not st else [m["name"] for m in mix if m["on"] and m["present"]]}
@@ -310,13 +467,18 @@ class MultiroomDevice:
             raise ClearOneError("Unknown source")
         chans = (self.input_state.get(source_id) or {}).get("channels", [])
         same = lambda k: chans[0][k] if chans and all(c[k] == chans[0][k] for c in chans) else None  # noqa: E731
+        unit = src["inputs"][0]["unit"]
         return {"id": source_id, "name": src["name"], "channels": chans, "gainDb": same("gainDb"),
-                "agc": same("agc"), "present": self.present(source_id)}
+                "agc": same("agc"), "agcSupported": src.get("agc", True), "present": self.present(source_id),
+                "inputs": [i["group"] + str(i["channel"]) for i in src["inputs"]],
+                "unit": unit, "unitName": self.unit(unit)["name"], "online": self.online(unit)}
 
     def state(self) -> dict[str, Any]:
         return {"status": self.status, "paused": self.paused, "error": self.error, "updatedAt": self.updated_at,
                 "nextRetryAt": self.next_retry_at,
                 "device": {"host": self.host, "id": self.id, "firmware": self.firmware},
+                "units": [{"id": u["id"], "name": u["name"], "deviceId": u["deviceId"], "online": self.online(u["id"]),
+                           "main": u["id"] == MAIN_UNIT} for u in self.units],
                 "inputRange": dict(INPUT_GAIN_RANGE), "rooms": [self.room(r["id"]) for r in self.rooms],
                 "inputs": [dict(self.input(s["id"]), levelDb=self.levels.get(s["id"]), ignored=s["id"] in self.ignored_sources)
                            for s in self.sources],
@@ -326,12 +488,14 @@ class MultiroomDevice:
                 "scenes": [self.scene_summary(sc) for sc in self.scenes]}
 
     # ---- changes ---------------------------------------------------------------------------------
-    async def _change(self, command: str, check_query: str, expect: Callable[[str], bool]) -> None:
+    async def _change(self, command: str, check_query: str, expect: Callable[[str], bool], unit: str = MAIN_UNIT) -> None:
         if self.status != "ready" or self.client is None:
             raise ClearOneError("Device is not ready; retry shortly")
+        if not self.online(unit):
+            raise ClearOneError(f"The {self.unit(unit)['name']} is switched off or not reachable")
         async with self._op:
-            await self.client.write(f"#D{self.id} {command}")
-            if not expect(await self._q(check_query)):
+            await self.client.write(f"#D{self.unit(unit)['deviceId']} {command}")
+            if not expect(await self._q(check_query, unit)):
                 raise ClearOneError("Readback did not confirm requested value")
 
     def _room_cfg(self, room_id: str) -> dict[str, Any]:
@@ -351,10 +515,11 @@ class MultiroomDevice:
         if isinstance(gain_db, bool) or not isinstance(gain_db, (int, float)) or not room["minDb"] <= gain_db <= room["maxDb"]:
             raise ClearOneError(f"Volume must be {room['minDb']} to {room['maxDb']} dB")
         text = f"{round(gain_db * 2) / 2:.1f}"
-        ch = room["output"]
         try:
-            await self._change(f"GAIN {ch} O {text} A", f"GAIN {ch} O",
-                               lambda r: bool(_GAIN.fullmatch(r)) and float(_GAIN.fullmatch(r)[1]) == float(text))
+            for ch in room["outputs"]:  # stereo: left and right together
+                await self._change(f"GAIN {ch} O {text} A", f"GAIN {ch} O",
+                                   lambda r: bool(_GAIN.fullmatch(r)) and float(_GAIN.fullmatch(r)[1]) == float(text),
+                                   room["unit"])
         finally:
             if refresh:
                 await self._safe_refresh()
@@ -363,9 +528,10 @@ class MultiroomDevice:
         room = self._room_cfg(room_id)
         if not isinstance(muted, bool):
             raise ClearOneError("Mute must be on or off")
-        ch, v = room["output"], str(int(muted))
+        v = str(int(muted))
         try:
-            await self._change(f"MUTE {ch} O {v}", f"MUTE {ch} O", lambda r: r == v)
+            for ch in room["outputs"]:
+                await self._change(f"MUTE {ch} O {v}", f"MUTE {ch} O", lambda r: r == v, room["unit"])
         finally:
             if refresh:
                 await self._safe_refresh()
@@ -374,10 +540,17 @@ class MultiroomDevice:
         room, src = self._room_cfg(room_id), self._source_cfg(source_id)
         if not isinstance(on, bool):
             raise ClearOneError("Source on/off must be on or off")
-        v = str(src["onMode"] if on else 0)  # only this crosspoint changes; its level is untouched
-        q = f"MTRX {src['channel']} {src['group']} {room['output']} O"
+        xps = self.crosspoints(room, src)
+        if not xps:
+            raise ClearOneError(f"{src['name']} cannot play in {room['name']}")
+        current = (self.room_state.get(room_id) or {}).get("crosspoints", {}).get(source_id) or [None] * len(xps)
         try:
-            await self._change(f"{q} {v}", q, lambda r: r == v)
+            # Only these crosspoints change (their levels are untouched); ones already right are skipped.
+            for (q, on_value), cur in zip(xps, current):
+                v = str(on_value if on else 0)
+                if cur is not None and (bool(cur) == on and (not on or cur == on_value)):
+                    continue
+                await self._change(f"{q} {v}", q, lambda r, v=v: r == v, room["unit"])
         finally:
             if refresh:
                 await self._safe_refresh()
@@ -389,10 +562,11 @@ class MultiroomDevice:
             raise ClearOneError(f"Input gain must be {lo} to {hi} dB")
         text = f"{round(gain_db * 2) / 2:.1f}"
         try:
-            for i in src["inputs"]:  # Arylic: M1 and M2 together
+            for i in src["inputs"]:  # Arylic: M1 and M2 together; Turntable: L9 and L10
                 q = f"GAIN {i['channel']} {i['group']}"
                 await self._change(f"{q} {text} A", q,
-                                   lambda r: bool(_GAIN.fullmatch(r)) and float(_GAIN.fullmatch(r)[1]) == float(text))
+                                   lambda r: bool(_GAIN.fullmatch(r)) and float(_GAIN.fullmatch(r)[1]) == float(text),
+                                   i["unit"])
         finally:
             await self._safe_refresh()
 
@@ -400,6 +574,8 @@ class MultiroomDevice:
         src = self._source_cfg(source_id)
         if not isinstance(on, bool):
             raise ClearOneError("AGC must be on or off")
+        if not src.get("agc", True):
+            raise ClearOneError(f"{src['name']} has no automatic gain control")
         v = str(int(on))
         try:
             for i in src["inputs"]:
@@ -410,6 +586,8 @@ class MultiroomDevice:
 
     async def set_input_agc_settings(self, source_id: str, settings: dict[str, Any]) -> None:
         src = self._source_cfg(source_id)
+        if not src.get("agc", True):
+            raise ClearOneError(f"{src['name']} has no automatic gain control")
         s = settings if isinstance(settings, dict) else {}
 
         def num(key: str, lo: float, hi: float, label: str, unit: str, integer: bool = False) -> float:
@@ -537,6 +715,8 @@ class MultiroomDevice:
                     continue
                 try:
                     cur = self.room(room_id)
+                    if not cur["online"]:
+                        raise ClearOneError(f"the {cur['unitName']} is switched off or not reachable")
                     if t["muted"] and cur["muted"] is not True:
                         await self.set_room_mute(room_id, True, refresh=False)
                     for m in cur["mix"]:

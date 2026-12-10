@@ -104,6 +104,11 @@ input.switch:focus-visible{outline:2px solid var(--primary-color);outline-offset
 .field input{padding:9px;border:1px solid var(--divider-color);border-radius:8px;font:inherit;font-size:15px;background:var(--card-background-color);color:var(--primary-text-color)}
 .checks{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}.checks input{accent-color:var(--primary-color)}
 .rows{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--secondary-text-color);line-height:1.7}.rows strong{color:var(--primary-text-color);font-weight:500}
+.units{display:flex;flex-direction:column;gap:8px;margin-bottom:16px}
+.unit{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;border-radius:12px;border:1px solid var(--divider-color);background:var(--card-background-color);font-size:14px}
+.unit .u-name{font-weight:500}.unit .u-state{color:var(--secondary-text-color);font-size:13px;flex:1;min-width:140px}
+.unit label{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--secondary-text-color);cursor:pointer}
+.s-inline select{padding:6px;border:1px solid var(--divider-color);border-radius:8px;font:inherit;background:var(--card-background-color);color:var(--primary-text-color)}
 @media (max-width:600px){main{padding:12px}.fields{grid-template-columns:1fr}}
 `;
 
@@ -157,7 +162,7 @@ class ClearOneMultiroomPanel extends HTMLElement {
       <main>
         <div id="banner" class="banner" hidden></div><div id="error" class="banner error" role="alert" hidden></div>
         <nav class="tabs" role="tablist"><button role="tab" id="tab-rooms">Rooms</button><button role="tab" id="tab-scenes">Scenes</button><button role="tab" id="tab-inputs">Inputs</button></nav>
-        <div id="rooms-view"><div id="quick" class="quick" aria-label="Scenes" hidden></div><section id="rooms" class="grid" aria-label="Rooms"></section></div>
+        <div id="rooms-view"><div id="units" class="units" aria-label="Units" hidden></div><div id="quick" class="quick" aria-label="Scenes" hidden></div><section id="rooms" class="grid" aria-label="Rooms"></section></div>
         <section id="scenes-view" hidden>
           <p class="hint">A scene remembers, for the rooms you pick, which sources are on, the volume and mute. Set the rooms the way you want on the Rooms tab, then save it here. Each scene is also a Home Assistant scene entity, so you can use it on dashboards, in automations and with Alexa.</p>
           <form id="new-scene" class="card newscene"><h2>New scene from the current state</h2>
@@ -316,12 +321,14 @@ class ClearOneMultiroomPanel extends HTMLElement {
     if (s) {
       const last = s.updatedAt ? new Date(s.updatedAt).toLocaleTimeString() : 'never';
       r.getElementById('c-status').textContent = `ClearOne ${s.device.host} · ${ready ? 'connected' : s.status}`;
+      const others = (s.units || []).filter(u => !u.main).map(u => `${u.name} (ID ${u.deviceId}) ${u.online ? 'answers' : 'is off or not reachable'}.`).join(' ');
       r.getElementById('c-detail').textContent = ready
-        ? `Firmware ${s.device.firmware ?? '?'}. Last full read ${last}. Values are read back from the device.`
+        ? `Firmware ${s.device.firmware ?? '?'}. Last full read ${last}. Values are read back from the device. ${others}`
         : paused ? `Paused: no connection and no polling until you resume. Showing last known values from ${last}.`
         : `${s.error ?? ''} Showing last known values from ${last}.`;
       r.getElementById('c-auto').textContent = this._autoOffText(s.activity);
     }
+    if (s) this._renderUnits(s, ready);
     if (!s || this._editing()) return;
     this._renderRooms(s, ready);
     this._renderInputs(s, ready);
@@ -332,12 +339,16 @@ class ClearOneMultiroomPanel extends HTMLElement {
 
   _renderRooms(s, ready) {
     const box = this.shadowRoot.getElementById('rooms');
+    const multi = (s.units || []).length > 1;
     box.replaceChildren(...s.rooms.filter(room => !room.hidden).map(room => {
-      const busy = this._pending === `room:${room.id}`, off = !ready || busy, known = room.gainDb !== null;
+      const unitOff = ready && room.online === false;
+      const busy = this._pending === `room:${room.id}`, off = !ready || busy || unitOff, known = room.gainDb !== null;
       const card = document.createElement('article'); card.className = 'card';
-      const badge = !ready ? 'Unknown' : room.playing.length ? 'Playing' : room.muted ? 'Muted' : 'Quiet';
-      card.innerHTML = `<div class="card-head"><span>Output ${room.output}</span><span class="badge ${room.playing.length ? 'on' : ''}">${badge}</span></div>
-        <h2>${esc(room.name)}</h2><p class="sub">${room.playing.length ? 'Now: ' + esc(room.playing.join(' + ')) : ''}</p>
+      const badge = !ready ? 'Unknown' : unitOff ? 'Unit off' : room.playing.length ? 'Playing' : room.muted ? 'Muted' : 'Quiet';
+      const where = (multi && room.unit !== 'main' ? `${room.unitName} · ` : '') + this._outputs(room);
+      const sub = unitOff ? `The ${room.unitName.toLowerCase()} is switched off or not reachable.` : room.playing.length ? 'Now: ' + room.playing.join(' + ') : '';
+      card.innerHTML = `<div class="card-head"><span>${esc(where)}</span><span class="badge ${room.playing.length ? 'on' : ''}">${badge}</span></div>
+        <h2>${esc(room.name)}</h2><p class="sub">${esc(sub)}</p>
         <div class="label">Sources</div><div class="chips"></div>
         <div class="label"><span>Volume</span><output>${known ? room.gainDb + ' dB' : '—'}</output></div>
         <input type="range" min="${room.minDb}" max="${room.maxDb}" step="0.5" value="${known ? room.gainDb : room.minDb}" aria-label="${esc(room.name)} volume in dB">
@@ -361,6 +372,41 @@ class ClearOneMultiroomPanel extends HTMLElement {
       const mute = card.querySelector('.mute'); mute.disabled = off || room.muted === null;
       mute.onclick = () => this._call('room', {room_id: room.id, muted: !room.muted}, `room:${room.id}`);
       return card;
+    }));
+  }
+
+  _outputs(room) {
+    const o = room.outputs || [room.output];
+    return o.length === 2 ? `Outputs ${o[0]} (L) + ${o[1]} (R)` : `Output ${o[0]}${o[0] === 13 ? ' · built-in amplifier' : ''}`;
+  }
+
+  // One line per further unit: its state, its own power button and whether it follows the main unit.
+  _renderUnits(s, ready) {
+    const box = this.shadowRoot.getElementById('units'), others = (s.units || []).filter(u => !u.main);
+    box.hidden = !others.length;
+    box.replaceChildren(...others.map(u => {
+      const pw = s.power2 && s.power2.unit === u.id ? s.power2 : null;
+      const row = document.createElement('div'); row.className = 'unit';
+      const state = !ready ? 'main unit not connected' : u.online ? 'on' : pw?.on ? 'starting up…' : pw?.on === false ? 'switched off' : 'not reachable';
+      row.innerHTML = `<span class="u-name">${esc(u.name)}</span><span class="u-state">${esc(state)}</span>`;
+      if (pw) {
+        const sync = document.createElement('label');
+        sync.innerHTML = '<input type="checkbox" class="switch"> Switch on with the main unit';
+        const box2 = sync.querySelector('input'); box2.checked = !!s.powerSync; box2.disabled = !!this._pending;
+        box2.setAttribute('aria-label', `${u.name}: switch on and off together with the main unit`);
+        box2.onchange = () => this._call('power_sync', {on: box2.checked}, 'power');
+        const btn = document.createElement('button'); btn.className = 'btn power';
+        btn.textContent = `⏻ ${pw.on ? 'On' : pw.on === false ? 'Off' : '?'}`;
+        btn.classList.toggle('primary', pw.on === true);
+        btn.disabled = !!this._pending || pw.on === null;
+        btn.setAttribute('aria-label', `${u.name} power: ${pw.on ? 'on' : 'off'}`);
+        btn.onclick = () => {
+          if (pw.on && !confirm(`Switch off the ${u.name.toLowerCase()}? Its rooms go silent.`)) return;
+          this._call('power', {on: !pw.on, unit: u.id}, 'power');
+        };
+        row.append(sync, btn);
+      }
+      return row;
     }));
   }
 
@@ -410,25 +456,31 @@ class ClearOneMultiroomPanel extends HTMLElement {
 
   _renderInputs(s, ready) {
     const box = this.shadowRoot.getElementById('inputs');
+    const multi = (s.units || []).length > 1;
     box.replaceChildren(...s.inputs.map(inp => {
-      const off = !ready || this._pending === `input:${inp.id}`, known = inp.gainDb !== null;
+      const unitOff = ready && inp.online === false;
+      const off = !ready || unitOff || this._pending === `input:${inp.id}`, known = inp.gainDb !== null;
       const card = document.createElement('article'); card.className = 'card';
-      card.innerHTML = `<div class="card-head"><span>${inp.channels.map(c => c.group + c.channel).join(' + ')}${inp.channels.length > 1 ? ' · set together' : ''}</span>
-          <span class="badge ${inp.present ? 'on' : ''}">${inp.present === null ? 'Unknown' : inp.present ? 'Signal' : 'No signal'}</span></div>
+      const chans = (inp.inputs || inp.channels.map(c => c.group + c.channel));
+      const where = (multi && inp.unit !== 'main' ? `${inp.unitName} · ` : '') + chans.join(' + ') + (chans.length > 1 ? ' · set together' : '');
+      card.innerHTML = `<div class="card-head"><span>${esc(where)}</span>
+          <span class="badge ${inp.present ? 'on' : ''}">${unitOff ? 'Unit off' : inp.present === null ? 'Unknown' : inp.present ? 'Signal' : 'No signal'}</span></div>
         <h2>${esc(inp.name)}</h2>
         <div class="level"><span>Level ${inp.levelDb == null ? '—' : Math.round(inp.levelDb) + ' dB'}</span>
           <span class="meter" aria-hidden="true"><span style="width:${inp.levelDb == null ? 0 : Math.max(0, Math.min(100, (inp.levelDb + 90) / 90 * 100))}%"></span>
           ${s.activity ? `<i style="left:${Math.max(0, Math.min(100, (s.activity.thresholdDb + 90) / 90 * 100))}%" title="Sound threshold ${s.activity.thresholdDb} dB"></i>` : ''}</span>
           ${inp.ignored ? '<span class="tag">ignored for auto-off</span>' : ''}</div>
-        <div class="label"><span>Input gain</span><output>${known ? inp.gainDb + ' dB' : 'Channels differ'}</output></div>
+        <div class="label"><span>Input gain</span><output>${known ? inp.gainDb + ' dB' : inp.channels.length ? 'Channels differ' : '—'}</output></div>
         <input type="range" min="${s.inputRange.min}" max="${s.inputRange.max}" step="0.5" value="${known ? inp.gainDb : s.inputRange.min}" aria-label="${esc(inp.name)} input gain in dB">
         <div class="limits"><span>${s.inputRange.min} dB</span><span>Max ${s.inputRange.max} dB</span></div>
-        <button class="wide ${inp.agc ? 'on' : ''}" aria-haspopup="dialog">Automatic gain (AGC) · ${inp.agc === null ? 'mixed' : inp.agc ? 'On' : 'Off'} ›</button>`;
+        ${inp.agcSupported === false ? '' : `<button class="wide ${inp.agc ? 'on' : ''}" aria-haspopup="dialog">Automatic gain (AGC) · ${inp.agc === null ? 'mixed' : inp.agc ? 'On' : 'Off'} ›</button>`}`;
       const slider = card.querySelector('input'), out = card.querySelector('output');
       slider.disabled = off;
       slider.oninput = () => { out.textContent = `${slider.value} dB`; };
       slider.onchange = () => { slider.blur(); this._call('input', {source_id: inp.id, gain_db: Number(slider.value)}, `input:${inp.id}`); };
-      card.querySelector('.wide').onclick = () => { this._agcId = inp.id; this._fillAgc(true); this.shadowRoot.getElementById('a-err').textContent = ''; this.shadowRoot.getElementById('agc').showModal(); };
+      const agcBtn = card.querySelector('.wide');
+      if (agcBtn) agcBtn.disabled = unitOff;
+      if (agcBtn) agcBtn.onclick = () => { this._agcId = inp.id; this._fillAgc(true); this.shadowRoot.getElementById('a-err').textContent = ''; this.shadowRoot.getElementById('agc').showModal(); };
       return card;
     }));
   }
@@ -455,9 +507,9 @@ class ClearOneMultiroomPanel extends HTMLElement {
 
   // ---- Settings dialog -------------------------------------------------------------------------
   // Each tab edits a draft; Save sends only that tab's values (same storage as the integration's Configure).
-  static TAB_KEYS = {rooms: ['hidden_rooms', 'caps'],
+  static TAB_KEYS = {rooms: ['hidden_rooms', 'caps', 'stereo_rooms'],
     power: ['auto_on', 'hold_playback', 'auto_off', 'idle_minutes', 'sound_threshold_db', 'ignored_sources'],
-    devices: ['arylic_entity', 'power_entity'], connection: []};
+    devices: ['arylic_entity', 'power_entity', 'power2_entity'], connection: []};
 
   _snapshot() {
     const s = this._state, v = structuredClone(s.settings || {});
@@ -529,12 +581,27 @@ class ClearOneMultiroomPanel extends HTMLElement {
     body.replaceChildren();
     const ro = !admin;
     if (this._sTab === 'rooms') {
-      body.insertAdjacentHTML('beforeend', '<p class="hint">Hide rooms you do not use (yet). Hidden rooms disappear from the panel and their entities are hidden in Home Assistant, but keep working. The cap is the highest volume the slider allows; changing it never changes the current volume.</p>');
+      body.insertAdjacentHTML('beforeend', '<p class="hint">Hide rooms you do not use (yet). Hidden rooms disappear from the panel and their entities are hidden in Home Assistant, but keep working. The cap is the highest volume the slider allows; changing it never changes the current volume. Switching a room between mono and stereo moves its controls to the other outputs; choose its sources again afterwards.</p>');
       for (const room of s.rooms) {
         const row = document.createElement('div'); row.className = 's-room' + (d.hidden_rooms.includes(room.id) ? ' is-hidden' : '');
-        row.innerHTML = `<span class="s-text"><span class="s-label">${esc(room.name)}</span><span class="s-help">Output ${room.output}${room.deviceLabel ? ' · ' + esc(room.deviceLabel) : ''}</span></span>
+        const unit = (s.units || []).length > 1 && room.unit !== 'main' ? `${room.unitName} · ` : '';
+        row.innerHTML = `<span class="s-text"><span class="s-label">${esc(room.name)}</span><span class="s-help">${esc(unit + this._outputs(room))}${room.deviceLabel ? ' · ' + esc(room.deviceLabel) : ''}</span></span>
           <label class="s-inline">Show <input type="checkbox" class="switch"></label>
           <label class="s-inline">Cap <input type="number" step="0.5" min="${room.minDb + 5}" max="0"> dB</label>`;
+        if (room.canStereo) {
+          const lay = document.createElement('label'); lay.className = 's-inline';
+          lay.innerHTML = `Speakers <select><option value="mono">Mono · output ${room.monoOutputs.join(' + ')}${room.monoOutputs[0] === 13 ? ' (built-in amplifier)' : ''}</option>
+            <option value="stereo">Stereo · outputs ${room.stereoOutputs[0]} (L) + ${room.stereoOutputs[1]} (R)</option></select>`;
+          const sel = lay.querySelector('select'); sel.disabled = ro;
+          sel.value = d.stereo_rooms.includes(room.id) ? 'stereo' : 'mono';
+          sel.setAttribute('aria-label', `${room.name} speakers: mono or stereo`);
+          sel.onchange = () => {
+            d.stereo_rooms = sel.value === 'stereo' ? [...d.stereo_rooms.filter(id => id !== room.id), room.id] : d.stereo_rooms.filter(id => id !== room.id);
+            this._settingsFooter();
+          };
+          lay.style.gridColumn = '1/-1';
+          row.append(lay);
+        }
         const show = row.querySelector('.switch'), cap = row.querySelector('input[type=number]');
         show.checked = !d.hidden_rooms.includes(room.id); show.disabled = ro;
         show.onchange = () => {
@@ -605,6 +672,8 @@ class ClearOneMultiroomPanel extends HTMLElement {
         select('Arylic media player', 'The LinkPlay entity of the Arylic (not Music Assistant\'s copy). Room speakers stream through it.', 'arylic_entity',
           st => st.entity_id.startsWith('media_player.') && !('stream_via' in st.attributes) && !('mass_player_type' in st.attributes)),
         select('Power switch', 'The relay that switches the ClearOne and the amplifier. Needed for the ⏻ button and automatic power.', 'power_entity',
+          st => /^(switch|input_boolean|light)\./.test(st.entity_id)),
+        select('Living room unit power switch', 'The relay of the second ClearOne. Adds its own ⏻ button and can switch on and off with the main unit.', 'power2_entity',
           st => /^(switch|input_boolean|light)\./.test(st.entity_id)));
       body.insertAdjacentHTML('beforeend', '<p class="hint">Saving a change here reconnects the integration briefly (about a second).</p>');
     } else {

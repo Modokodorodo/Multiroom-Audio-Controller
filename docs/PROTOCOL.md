@@ -46,12 +46,28 @@ Factory credential values are intentionally absent from project documentation/co
 | `AGC n M [0/1]` | AGC on/off, M1–M4 | explicit 0/1 |
 | `AGCSET n M [thr tgt resp gain]` | AGC settings, M1–M4 | thr -50..0, tgt -30..20 (integers), resp 0.10..10.00 s, gain 0..18 dB |
 | `MTRX`, `ADPRESENT` | routing and audio presence reads | read only |
+| `MTRX U E n O [0/1]` | Turntable (expansion U) to main-unit room, outputs 1–6 | 0/1 |
+| `#D1 GAIN 13/1/2 O`, `#D1 MUTE 13/1/2 O` | Living room volume and mute (O13 mono; O1+O2 stereo, written together) | absolute / explicit 0/1 |
+| `#D1 MTRX P/Q/R/T E 13/1/2 O [0/1]` | Arylic L/R, Birds, Alexa from the bus to the Living room | 0/1 |
+| `#D1 MTRX 9/10 L 13/1/2 O [0/1]` | Turntable to the Living room | 0/1 |
+| `#D1 GAIN 9/10 L [x.x A]` | Turntable input gain (L9 + L10 together) | absolute, -40..+15 dB |
+
+Writes are scoped per unit in `write_pattern(main, second)` (`clearone.py`); the second unit may only get the commands above.
 
 `ADPRESENT` reply observed as `7 0 0 0 0`; the first field is the input bitmap (input 1 = lsb), the remaining fields are not interpreted.
 
 ## Observed on actual hardware — login detail (2026-10-16)
 
 Banner `* Converge *`, `Version 4.4.0.31`, then `user: ` / `pass: `. After valid credentials the device sends `Authenticated.`, `Text Mode Engaged`, `Level: Administrator`; no `OK>` yet. `OK> ` appears with the first command reply, e.g. `\r\nOK> #D0 VER 4.4.0.31\r\nOK> `. A full refresh of ~190 queries completes in about a second. LABEL replies echo the query (`#D0 LABEL 1 O 0 WC`), so prefix-matching on the exact query is a reliable reply check. No Telnet option negotiation was observed in this session (client refuses any offered option).
+
+## Second unit on the expansion bus (2026-12-10, hardware-confirmed)
+
+- A unit linked by the expansion cable is reached through the first unit's Telnet session with its own device ID (`#D1 VER` → `#D1 VER 4.4.0.31`). Units that do not exist (or are switched off) give no reply at all: the query times out.
+- Error replies to `#D1` come back with the first unit's prefix (`#D0 ERROR ARGUMENT ERROR.`).
+- `PP` and `MLINE` take the channel only (`PP 1`, `MLINE 1`); `PP 1 M` is an argument error. The serial guide's command form agrees.
+- A matrix write is answered with a bare `OK>` (no echo); the readback query confirms it.
+- Matrix crosspoints from expansion channels and line inputs use 1 for on (observed `MTRX O E 13 O` = 1, `MTRX 9 L U E` = 1 after writing).
+- The integration marks the second unit offline when its `VER` (or any of its queries) times out while the session is alive, asks it again every 30 s (at once after its power switch turns on), and leaves the main unit's rooms working.
 
 ## Level meters (2026-11-02, hardware-confirmed)
 

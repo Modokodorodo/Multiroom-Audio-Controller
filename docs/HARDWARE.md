@@ -135,3 +135,38 @@ Output filters: `FILTSEL n O` is an argument error; the guide lists filters only
 ## New IP address (2026-11-02, hardware-confirmed)
 
 The ClearOne moved from 192.168.1.175 to **192.168.1.241** (user report). Read-only check: login works, `VER` 4.4.0.31, `DID` 0; the old address refuses connections. Earlier sections keep the old address as it was at the time. A DHCP reservation in the router is recommended.
+
+## Second unit on the expansion bus, read-only (2026-12-10, hardware-confirmed)
+
+The user added a second CONVERGE Pro 880T, linked to the first with the RJ45 expansion (E-bus) cable, on its own power switch. Its built-in amplifier (O13 "Speaker") currently drives speakers that will become the **Living room**. Read-only probe through the existing Telnet session to 192.168.1.241 (no writes):
+
+- The second unit answers as **`#D1`** through the first unit's session (`VER` 4.4.0.31, `DID` 1). D2, D3 and H0–H2 do not answer (timeout). Both units report `AUDIOMASTER` 2.
+- Error replies to `#D1` queries come back with the first unit's prefix: `#D1 PP 1 M` → `#D0 ERROR ARGUMENT ERROR.`.
+- `PP` and `MLINE` take the channel only: `PP <ch>`, `MLINE <ch>` (`PP 1 M` is an argument error).
+- D1 outputs: O1–O12 labelled "Output n", O1 -20, O2 -22, O3 -20, O4 -25, O5 -22, O6 -28 dB, O7–O12 0 dB; O13 "Speaker" -20 dB; none muted.
+- D1 inputs: M1–M8 "Input n", gain 0 dB except M3 -50 and M4 -65 dB, none muted; **phantom power off on M1–M8**; coarse gain (MLINE) 0 dB on M1, M2, M5 and 56 dB on M3, M4, M6–M8. L9–L12 "Input n", 0 dB. Input levels -81…-108 dB (no signal).
+- D1 routes: M1 + M2 → processing A (labelled "Up2Stream Pro", mode 3), processing A → O1–O6 (1); **expansion O → O13 (1)**. D1 sends nothing onto the expansion bus.
+- D0 onto the bus: Alexa (M4, mode 3) and Arylic (processing A) → expansion O; L10–L12 → expansion S. D0 from the bus: expansion O → O9, O10, O11; expansion S → O9–O12. So the Living room speakers (D1 O13) now play a fixed mix of Arylic + Alexa from the first unit.
+- Expansion channels P, Q, R and T–Z, I–N are unused on both units. All expansion labels are the defaults ("To Exp. x" / "From Exp. x").
+
+## Expansion-bus routes for the Living room (2026-12-10, user-approved one-time writes, hardware-confirmed)
+
+Each route was read first, written once, and confirmed by an independent readback 0.5 s later. A write is answered by a bare `OK>` (no echo). The first write's reply was mis-awaited by the script (timeout); the readback showed it had been applied, and it was not re-sent.
+
+| Command | Before | After | Purpose |
+|---|---|---|---|
+| `#D0 MTRX 1 M P E 3` | 0 | 3 | Arylic L → expansion P |
+| `#D0 MTRX 2 M Q E 3` | 0 | 3 | Arylic R → expansion Q |
+| `#D0 MTRX 3 M R E 3` | 0 | 3 | Birds → expansion R |
+| `#D0 MTRX 4 M T E 3` | 0 | 3 | Alexa → expansion T |
+| `#D1 MTRX 9 L U E 1` | 0 | 1 | Turntable L (line input 9, via a phono preamp) → expansion U |
+| `#D1 MTRX 10 L U E 1` | 0 | 1 | Turntable R (line input 10) → expansion U (mono sum for the first unit's rooms) |
+| `#D1 MTRX O E 13 O 0` | 1 | 0 | Stops the fixed Arylic + Alexa mix on the Living room speakers |
+
+Expansion O and S routes (first unit's O9–O12) and the second unit's M1+M2 → processing A → O1–O6 routes were left untouched.
+
+## Integration v0.4.0 reads both units (2026-12-10, hardware-confirmed, read-only)
+
+The new device code (writes blocked in the test script) connected in 1.2 s and read all seven rooms: main O1–O6 as before (Toilet -32.5, Kitchen extension -32.0, Laundry room -32.0, Kitchen -47.5, Dining room -38.5, Terrace -30.0 dB), Living room = second unit O13 "Speaker" -20.0 dB, unmuted, no sources on. Inputs: Arylic M1+M2 10 dB (AGC on, level -60.9), Birds -5 dB (-16.4), Alexa 0 dB (-80.6), Turntable L9+L10 0 dB (no AGC read; level -86.7, nothing connected yet). Level poll 0.11 s. The stereo layout read O1 "Output 1" -20.0 dB with all eight Living room crosspoints off.
+
+**Not yet tested on hardware (a test run through the code was blocked by the agent's permission check, pending the user's go-ahead):** the new write kinds — `#D1 GAIN 13 O`, `#D1 MUTE 13 O`, `#D1 MTRX R E 13 O`, `#D1 MTRX 9/10 L 13 O`, `#D0 MTRX U E 1 O`, `#D1 GAIN 9/10 L` — each to be changed once, read back and restored. Also untested: behaviour when the second unit's relay switches it off (simulated only).

@@ -72,12 +72,13 @@ class RoomSpeaker(RoomEntity, MediaPlayerEntity):
         return super().available or (self.device.ensure_power is not None and not self.device.paused)
 
     async def _power_up(self) -> None:
-        if self.device.ensure_power is not None and self.device.status != "ready":
-            await self.device.ensure_power()
+        unit = self.room["unit"]
+        if self.device.ensure_power is not None and not self.device.online(unit):
+            await self.device.ensure_power(unit)
 
     @property
     def state(self) -> MediaPlayerState | None:
-        if self.device.status != "ready":
+        if not self.room["online"]:
             return MediaPlayerState.OFF
         if not self._arylic_on:
             return MediaPlayerState.OFF

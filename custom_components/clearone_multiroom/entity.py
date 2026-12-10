@@ -6,7 +6,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 
-from .const import DOMAIN
+from .const import DOMAIN, MAIN_UNIT
 from .device import MultiroomDevice
 
 
@@ -19,10 +19,13 @@ class RoomEntity(Entity):
     def __init__(self, entry: ConfigEntry, device: MultiroomDevice, room: dict, key: str) -> None:
         self.device, self.room_id = device, room["id"]
         self._attr_unique_id = f"{entry.entry_id}_{room['id']}_{key}"
+        main = room["unit"] == MAIN_UNIT
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"{entry.entry_id}_{room['id']}")}, name=room["name"],
-            manufacturer="ClearOne", model=f"880T output {room['output']}",
-            via_device=(DOMAIN, entry.entry_id), suggested_area=room["name"],
+            manufacturer="ClearOne", model="880T " + ("" if main else device.unit(room["unit"])["name"] + " ")
+            + "output " + " + ".join(str(o) for o in room["outputs"]),
+            via_device=(DOMAIN, entry.entry_id if main else f"{entry.entry_id}_unit_{room['unit']}"),
+            suggested_area=room["name"],
         )
 
     @property

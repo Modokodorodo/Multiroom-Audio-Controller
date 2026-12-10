@@ -1,6 +1,6 @@
 # Handoff
 
-Current state of the project for whoever continues (Claude Code, Codex or a person). Updated 2026-10-16, Europe/Brussels.
+Current state of the project for whoever continues (Claude Code, Codex or a person). Updated 2026-12-10, Europe/Brussels.
 
 ## Status
 
@@ -14,6 +14,8 @@ The Home Assistant integration controls the real ClearOne CONVERGE Pro 880T and 
 
 **Milestone 16: power switch in the panel** (version 0.3.1). Options: `power_entity` (switch / input_boolean / light; the KinCony relay that powers the ClearOne and the amplifier). Panel: ⏻ button with confirmation on switch-off, "switched off" banner with Turn on, "starting up" while connecting. `clearone_multiroom/power` calls homeassistant.turn_on/off, then `device.kick()` retries every 5 s for 3 minutes. Panel subscriptions are now held at hass level and look the device up on every push, so the panel keeps working after the entry reloads. A tests-found bug (state listener without @callback ran in a worker thread) was fixed before release. 9 device + 6 HA tests pass. Not tested with the real relay.
 
+**Version 0.4.0: second unit, Living room and Turntable (2026-12-10).** A second CONVERGE Pro 880T is linked to the first with the expansion (RJ45) cable and has its own power relay. It is reached through the same Telnet session as `#D1`. Expansion routes set up once with the user's approval (HARDWARE.md): Arylic L/R → P/Q, Birds → R, Alexa → T (main → second), Turntable L9+L10 → U (second → main); the old fixed Arylic+Alexa mix on the second unit's O13 was switched off, so the Living room is silent until sources are switched on for it. New room **Living room** on the second unit's built-in amplifier (O13, mono; the speakers are physically in the kitchen for now); Settings → Rooms switches it to stereo on O1 (L) + O2 (R) for the future amplifier. New source **Turntable** (Kenwood KD-1033 via a phono preamp into L9/L10; no AGC) in every room; every source is available in the Living room. Second power switch (`power2_entity`, Settings → Devices) with its own ⏻ button in a unit bar above the rooms, and a "Switch on with the main unit" toggle there (`power_sync`, default on, usable by every user): the second unit follows the main relay on and off; playing a Living room speaker switches both on. When the second unit does not answer, its room and the Turntable input show "Unit off" and the main rooms keep working (it is asked again every 30 s, at once after its relay turns on). 13 device + 12 HA tests pass (simulated). Read of both units through the new code confirmed on hardware (1.2 s). **Not yet done:** the hardware write test of the new write kinds (listed in HARDWARE.md; blocked by the agent's permission check, needs the user's go-ahead), the real relay, the panel in a browser.
+
 **Version 0.3.6: settings in the panel.** The panel's Settings dialog has tabs Rooms (show/hide + cap), Auto power (toggles, minutes with stepper and quick picks, threshold slider with live per-source level bars and Ignore switches, live countdown), Devices (Arylic and power switch pickers) and Connection (status, pause/resume, reconnect now, pointer to Reconfigure). Per-tab drafts with Save/Discard and an unsaved-changes prompt; full-screen on phones. Backend `clearone_multiroom/settings` (admin only, voluptuous-validated, same options as Configure; `cap` is now admin only too); the subscribe event carries `settings` and `isAdmin`. Hidden rooms (`hidden_rooms` option): no card, not offered for new scenes, entities `hidden_by=integration` (still working). Source buttons always reserve the signal dot (no layout shift); the "Sources can play together" line was removed. 11 device + 11 HA tests pass. Panel not yet seen in a browser.
 
 **Version 0.3.5: automatic power and level meters.** `power.py` (`AutoPower`): switch on when the Arylic's media player goes to `playing` (optionally pausing it until the ClearOne is ready, then resuming) and when a room speaker plays/turns on (`device.ensure_power`; room speakers stay available while the system is off). Switch off after N minutes without sound; countdown only while connected and not paused, restarted at every power-on; Arylic `playing` counts as activity. Sound = input level (`LVL <ch> M I`, read every 3 s) above a threshold for monitored sources (not ignored, on in an unmuted room). The "Playing"/signal indicators now also use the threshold instead of the ClearOne's presence flag, which fires on the Arylic's noise floor (~-60 dB when idle). Options: auto_on, hold_playback, auto_off, idle_minutes, sound_threshold_db (default -45), ignored_sources. Sensor `sensor.clearone_converge_pro_880t_automatic_switch_off` (timestamp). Hardware: levels read correctly (Arylic idle ≈ -60 dB, Birds -44…-48 dB, Alexa ≈ -80 dB; poll 0.09 s). Not yet tested with the real relay or real playback levels. 11 device + 10 HA tests pass.
@@ -26,20 +28,22 @@ The Home Assistant integration controls the real ClearOne CONVERGE Pro 880T and 
 
 | Area | State |
 |---|---|
-| Rooms | Toilet (O1), Kitchen extension (O2), Laundry room (O3), Kitchen (O4), Dining room (O5), Terrace (O6). Mono, one output each. O7–O12 hidden. |
-| Per room | Volume with cap, mute, source on/off (Arylic, Birds, Alexa; sources mix), "Playing" badge. |
+| Units | Main unit (#D0, 192.168.1.241) and Living room unit (#D1, via the main unit's session, own relay). |
+| Rooms | Main: Toilet (O1), Kitchen extension (O2), Laundry room (O3), Kitchen (O4), Dining room (O5), Terrace (O6), mono. Second unit: Living room (O13 built-in amplifier; stereo O1+O2 selectable). |
+| Per room | Volume with cap, mute, source on/off (Arylic, Birds, Alexa, Turntable; sources mix), "Playing" badge. |
 | Inputs tab | Input gain per source; AGC on/off and settings in a dialog. Arylic = M1+M2 written together. |
 | Settings | Per-room volume caps (Toilet -25, Kitchen extension -15, Laundry room -20 dB confirmed by the user; Kitchen, Dining room, Terrace -15 dB proposed). |
 | Connection | Status pill, warning banner, automatic reconnect with back-off (5–30 s); no writes are replayed. |
-| Tests | Python: 11 device tests + 11 Home Assistant tests passing. |
+| Tests | Python: 13 device tests + 12 Home Assistant tests passing. The HA tests need Python 3.12 with `pytest-homeassistant-custom-component` and the pinned `home-assistant-frontend` (e.g. in a venv). |
 
 See [docs/PROGRESS.md](docs/PROGRESS.md) for the milestone list and code map, and [docs/HARDWARE.md](docs/HARDWARE.md) for every hardware test performed.
 
 ## Device and permissions
 
+- Second ClearOne (Living room unit) on the expansion bus as device ID 1, reached through the main unit's session; no own address configured.
 - ClearOne at **192.168.1.241** since 2026-11 (was 192.168.1.175; new address confirmed read-only with VER/DID on 2026-11-02), TCP 23, device type D, ID 0, firmware 4.4.0.31. Change it in Home Assistant with **Reconfigure** (v0.3.2).
 - Login: Console credentials (factory default; the user has decided to keep it, do not raise this again). Credentials are passed via environment variables and are not stored in this repository.
-- The user has authorized live changes made through the app: room gain, mute, source routing on/off for the configured rooms, input gain, AGC on/off and AGC settings. For any **new kind** of write, or settings outside the app, ask the user first and read the current value before changing it.
+- The user has authorized live changes made through the app: room gain, mute, source routing on/off for the configured rooms, input gain, AGC on/off and AGC settings. On 2026-12-10 they approved the one-time expansion routes and the Living room/Turntable controls; the first hardware test of each new write kind is still to be run (HARDWARE.md). For any **new kind** of write, or settings outside the app, ask the user first and read the current value before changing it.
 - Never clear the matrix, run presets/macros, change reporting settings, or change unrelated routes or DSP. Never replay writes after a reconnect.
 
 ## Run

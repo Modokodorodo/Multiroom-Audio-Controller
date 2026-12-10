@@ -73,7 +73,7 @@ async def test_entities_panel_and_websocket(hass: HomeAssistant, hass_ws_client,
         await ws.send_json({"id": 1, "type": f"{DOMAIN}/subscribe"})
         assert (await ws.receive_json())["success"]
         event = (await ws.receive_json())["event"]
-        assert [r["name"] for r in event["rooms"]] == ["Toilet", "Kitchen extension", "Laundry room", "Kitchen", "Dining room", "Terrace"]
+        assert [r["name"] for r in event["rooms"]] == ["Toilet", "Kitchen extension", "Laundry room", "Kitchen", "Dining room", "Terrace", "Living room"]
         assert hass.states.get("number.terrace_volume") is not None and hass.states.get("media_player.dining_room") is not None
         await ws.send_json({"id": 2, "type": f"{DOMAIN}/room", "room_id": "toilet", "gain_db": -10})
         while (msg := await ws.receive_json())["id"] != 2:
@@ -178,7 +178,7 @@ async def test_options_choose_arylic_and_keep_caps(hass: HomeAssistant, socket_e
         result = await hass.config_entries.options.async_configure(result["flow_id"], {"arylic_entity": "media_player.arylic"})
         assert result["type"] == "create_entry"
         await hass.async_block_till_done()
-        assert entry.options["caps"] == {"toilet": -30, "kitchen-ext": -15.0, "laundry": -20.0, "kitchen": -15.0, "dining-room": -15.0, "terrace": -15.0}
+        assert entry.options["caps"] == {"toilet": -30, "kitchen-ext": -15.0, "laundry": -20.0, "kitchen": -15.0, "dining-room": -15.0, "terrace": -15.0, "living-room": -15.0}
         assert entry.options["arylic_entity"] == "media_player.arylic"
         assert entry.options["idle_minutes"] == 20 and entry.options["auto_off"] is True  # defaults stored
         for _ in range(50):  # reloaded with the Arylic configured
@@ -476,6 +476,102 @@ async def test_settings_from_panel(hass: HomeAssistant, hass_ws_client, hass_rea
         await ro.send_json({"id": 2, "type": f"{DOMAIN}/cap", "room_id": "toilet", "max_db": -20})
         assert (await ro.receive_json())["error"]["code"] == "unauthorized"
         assert entry.options["auto_off"] is False
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+        await fake.stop()
+
+
+async def test_living_room_unit_power_and_stereo(hass: HomeAssistant, hass_ws_client, socket_enabled) -> None:
+    """Second unit: its entities, its own power switch following the main one (power sync, switchable from
+    the panel), and the room switched to its stereo outputs in the settings."""
+    from homeassistant.setup import async_setup_component
+
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(hass, "input_boolean", {"input_boolean": {
+        "rack": {"name": "Rack", "initial": True}, "living": {"name": "Living rack", "initial": True}}})
+    fake = FakeClearOne()
+    port = await fake.start()
+    entry = MockConfigEntry(domain=DOMAIN, title="ClearOne test", unique_id="127.0.0.1_0",
+                            data={"host": "127.0.0.1", "port": port, "username": "u", "password": "p", "device_id": "0"},
+                            options={"power_entity": "input_boolean.rack", "power2_entity": "input_boolean.living"})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    for _ in range(60):
+        await hass.async_block_till_done()
+        if entry.runtime_data.status == "ready":
+            break
+        await asyncio.sleep(0.05)
+    device = entry.runtime_data
+
+    async def flip(entity: str, on: bool) -> None:
+        await hass.services.async_call("input_boolean", "turn_on" if on else "turn_off", {"entity_id": entity}, blocking=True)
+        await hass.async_block_till_done()
+        await hass.async_block_till_done()
+
+    try:
+        assert hass.states.get("number.living_room_volume").state == "-20.0"
+        assert hass.states.get("switch.living_room_turntable").state == "off"
+        assert hass.states.get("switch.toilet_turntable").state == "off"
+        assert hass.states.get("media_player.living_room") is not None
+        await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.living_room_turntable"}, blocking=True)
+        assert "#D1 MTRX 9 L 13 O 1" in fake.received and "#D1 MTRX 10 L 13 O 1" in fake.received
+
+        ws = await hass_ws_client(hass)
+        await ws.send_json({"id": 1, "type": f"{DOMAIN}/subscribe"})
+        assert (await ws.receive_json())["success"]
+        event = (await ws.receive_json())["event"]
+        assert event["power2"] == {"entity": "input_boolean.living", "name": "Living rack", "on": True, "unit": "living"}
+        assert event["powerSync"] is True and [u["online"] for u in event["units"]] == [True, True]
+
+        # Power sync on (default): the second unit follows the main relay off and on.
+        await flip("input_boolean.rack", False)
+        assert hass.states.get("input_boolean.living").state == "off"
+        assert device.unit_online["living"] is False
+        assert hass.states.get("number.living_room_volume").state == "unavailable"
+        assert hass.states.get("number.toilet_volume").state != "unavailable"  # (the fake main unit stays reachable)
+        await flip("input_boolean.rack", True)
+        assert hass.states.get("input_boolean.living").state == "on"
+
+        # Switched off in the panel (any user): the second unit no longer follows.
+        await ws.send_json({"id": 2, "type": f"{DOMAIN}/power_sync", "on": False})
+        while (msg := await ws.receive_json()).get("id") != 2:
+            pass
+        assert msg["success"] and entry.options["power_sync"] is False
+        await flip("input_boolean.rack", False)
+        assert hass.states.get("input_boolean.living").state == "on"
+        await flip("input_boolean.rack", True)
+
+        # Its own power button.
+        await ws.send_json({"id": 3, "type": f"{DOMAIN}/power", "on": False, "unit": "living"})
+        while (msg := await ws.receive_json()).get("id") != 3:
+            pass
+        assert msg["success"] and hass.states.get("input_boolean.living").state == "off"
+        await ws.send_json({"id": 4, "type": f"{DOMAIN}/power", "on": True, "unit": "living"})
+        while (msg := await ws.receive_json()).get("id") != 4:
+            pass
+        assert msg["success"] and hass.states.get("input_boolean.living").state == "on"
+        await device.refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get("number.living_room_volume").state == "-20.0"
+
+        # Stereo amplifier: outputs 1 (L) + 2 (R); applied live, without reloading.
+        await ws.send_json({"id": 5, "type": f"{DOMAIN}/settings", "values": {"stereo_rooms": ["living-room"]}})
+        while (msg := await ws.receive_json()).get("id") != 5:
+            pass
+        assert msg["success"], msg
+        for _ in range(40):
+            await hass.async_block_till_done()
+            if device.room("living-room")["outputs"] == [1, 2] and "living-room" in device.room_state:
+                break
+            await asyncio.sleep(0.05)
+        assert entry.runtime_data is device
+        assert device.room("living-room")["stereo"] and device.room("living-room")["gainDb"] == -20.0
+        await hass.services.async_call("number", "set_value", {"entity_id": "number.living_room_volume", "value": -30}, blocking=True)
+        assert "#D1 GAIN 1 O -30.0 A" in fake.received and "#D1 GAIN 2 O -30.0 A" in fake.received
+        await ws.send_json({"id": 6, "type": f"{DOMAIN}/settings", "values": {"stereo_rooms": ["toilet"]}})
+        while (msg := await ws.receive_json()).get("id") != 6:
+            pass
+        assert not msg["success"]  # only rooms with stereo outputs
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
         await fake.stop()
