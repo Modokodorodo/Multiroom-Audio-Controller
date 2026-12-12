@@ -40,6 +40,6 @@ class RoomVolume(RoomEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         try:
-            await self.device.set_room_gain(self.room_id, value)
+            await self.device.set_room_gain_live(self.room_id, value)
         except ClearOneError as err:
             raise HomeAssistantError(str(err)) from err

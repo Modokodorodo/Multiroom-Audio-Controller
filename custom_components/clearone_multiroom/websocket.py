@@ -160,7 +160,7 @@ async def ws_room(hass: HomeAssistant, connection: websocket_api.ActiveConnectio
         connection.send_error(msg["id"], "not_loaded", "ClearOne Multiroom is not loaded")
         return
     if "gain_db" in msg:
-        coro = device.set_room_gain(msg["room_id"], msg["gain_db"])
+        coro = device.set_room_gain_live(msg["room_id"], msg["gain_db"])
     elif "muted" in msg:
         coro = device.set_room_mute(msg["room_id"], msg["muted"])
     elif "source_id" in msg and "on" in msg:

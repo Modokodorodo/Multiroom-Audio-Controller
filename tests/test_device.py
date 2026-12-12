@@ -362,6 +362,60 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fake.v1["GAIN 11 L"], "6.00 A")  # the turntable is untouched
         d.close()
 
+    async def test_live_volume_newest_wins_and_refresh_gives_way(self) -> None:
+        d = await self.make()
+        runner = asyncio.create_task(d.run())  # as in Home Assistant; reconnects once at the start
+        await asyncio.sleep(0.3)
+        self.assertEqual(d.status, "ready")
+        try:
+            n = len(self.fake.received)
+            # A refresh is running when the knob is turned quickly: 40 steps at once.
+            refresh = asyncio.create_task(d.refresh())
+            await asyncio.sleep(0)
+            await asyncio.gather(*(d.set_room_gain_live("living-room", -50 + i / 2) for i in range(40)))
+            await refresh
+            sent = self.fake.received[n:]
+            writes = [c for c in sent if re.fullmatch(r"#D1 GAIN 13 O \S+ A", c)]
+            self.assertLessEqual(len(writes), 3)
+            self.assertEqual(writes[-1], "#D1 GAIN 13 O -30.5 A")
+            self.assertEqual(self.fake.v1["GAIN 13 O"], "-30.50 A")
+            self.assertEqual(d.room("living-room")["gainDb"], -30.5)  # known before any refresh
+            self.assertLess(len(sent), 20)  # the refresh stopped early; no refresh per step
+            # One full refresh follows when the knob rests; it shows changes made elsewhere too.
+            self.fake.v["GAIN 1 O"] = "-41.00 A"
+            await asyncio.sleep(1.4)
+            self.assertEqual((d.room("toilet")["gainDb"], d.room("living-room")["gainDb"]), (-41.0, -30.5))
+            self.assertEqual(d.status, "ready")
+            with self.assertRaisesRegex(ClearOneError, "Volume must be"):
+                await d.set_room_gain_live("living-room", -14.5)  # above the cap: refused, nothing sent
+            self.assertEqual(self.fake.v1["GAIN 13 O"], "-30.50 A")
+        finally:
+            runner.cancel()
+            await asyncio.gather(runner, return_exceptions=True)
+
+    async def test_live_volume_reports_unconfirmed_write(self) -> None:
+        d = await self.make(apply_writes=False)
+        with self.assertRaisesRegex(ClearOneError, "did not confirm"):
+            await d.set_room_gain_live("living-room", -30)
+        self.assertEqual(d.room("living-room")["gainDb"], -20.0)
+
+    async def test_select_source_switches_the_others_off(self) -> None:
+        d = await self.make()
+        await d.set_room_source("living-room", "arylic", True)
+        await d.set_room_source("living-room", "birds", True)
+        n = len(self.fake.received)
+        await d.select_room_source("living-room", "radio")
+        writes = [c for c in self.fake.received[n:] if re.fullmatch(r"#D1 MTRX \S+ \S+ 13 O [0-9]", c)]
+        self.assertEqual(writes, ["#D1 MTRX P E 13 O 0", "#D1 MTRX Q E 13 O 0", "#D1 MTRX R E 13 O 0",
+                                  "#D1 MTRX 9 L 13 O 1", "#D1 MTRX 10 L 13 O 1"])
+        on = lambda: [m["id"] for m in d.room("living-room")["mix"] if m["on"]]  # noqa: E731
+        self.assertEqual(on(), ["radio"])
+        await d.refresh()
+        self.assertEqual(on(), ["radio"])  # the device agrees
+        self.assertEqual(self.fake.v["MTRX A P 1 O"], "1")  # other rooms untouched
+        with self.assertRaisesRegex(ClearOneError, "Unknown source"):
+            await d.select_room_source("living-room", "tape")
+
     async def test_second_unit_switched_off(self) -> None:
         self.fake = FakeClearOne()
         self.fake.online1 = False

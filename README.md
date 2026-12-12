@@ -22,7 +22,7 @@ It talks to the ClearOne directly over Telnet from inside Home Assistant. No ext
   - **Switch off** after a set number of minutes without sound (can be turned off). Sound means a source's input level is above a threshold (so noise on a channel does not count), from a source switched on in an unmuted room. Sources can be ignored, for example Birds playing all day. The Inputs tab shows live levels with the threshold marked, to help choose it.
   - A **countdown sensor** ("Automatic switch-off", a timestamp) for dashboards, and the countdown at the bottom of the panel.
   - Connection status with automatic reconnect; the last known values stay visible while the device is unreachable.
-- **A device per room**, in an area with the room's name, with entities for dashboards, automations and Alexa routines: **Volume** (number, capped), **Mute** (switch), one **switch per source**, **Playing** (binary sensor).
+- **A device per room**, in an area with the room's name, with entities for dashboards, automations and Alexa routines: **Volume** (number, capped), **Mute** (switch), one **switch per source** (sources can mix), **Source** (select: plays only the chosen source), **Playing** (binary sensor). The volume follows a knob or slider quickly: while it is being turned only the newest value is sent.
 - **A speaker per room for Music Assistant** (`media_player.<room>`). It streams through the Arylic network streamer: playing to a room switches Arylic on in that room; the speaker's volume and mute are the room's volume and mute in the ClearOne. There is one Arylic, so all room speakers share one stream. The Arylic itself is kept at 100 % volume.
 - **Scene entities** (`scene.<name>`) for every saved scene, usable on dashboards, in automations and with Alexa. Scenes are stored in Home Assistant, never as ClearOne presets.
 
@@ -49,7 +49,7 @@ The unit/room/source mapping is set in [`custom_components/clearone_multiroom/co
 ## Safety design
 
 - The Telnet client sends only commands matching an explicit whitelist (`clearone.py`): queries, plus absolute gain, explicit mute, matrix on/off for the configured sources and rooms, input gain and AGC for the configured inputs. Anything else is refused before it reaches the network.
-- Every change is validated (caps and documented ranges), sent once, and confirmed by reading the value back. A mismatch shows an error; nothing is retried or replayed after a reconnect.
+- Every change is validated (caps and documented ranges), sent once, and confirmed by reading the value back. Volume steps that are replaced by a newer one before they are sent are skipped. A mismatch shows an error; nothing is retried or replayed after a reconnect.
 - Gain is always written as absolute (`A`), never relative. The matrix is never cleared; presets, macros and other DSP settings are never written.
 - Keep the ClearOne off the internet: Telnet is unencrypted.
 

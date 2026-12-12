@@ -146,7 +146,7 @@ class RoomSpeaker(RoomEntity, MediaPlayerEntity):
     async def async_set_volume_level(self, volume: float) -> None:
         room = self.room
         gain = room["minDb"] + max(0.0, min(1.0, volume)) * (room["maxDb"] - room["minDb"])
-        await self._do(self.device.set_room_gain(self.room_id, round(gain * 2) / 2))
+        await self._do(self.device.set_room_gain_live(self.room_id, round(gain * 2) / 2))
 
     async def async_mute_volume(self, mute: bool) -> None:
         await self._do(self.device.set_room_mute(self.room_id, mute))

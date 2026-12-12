@@ -39,6 +39,11 @@
         "name": "Volume"
       }
     },
+    "select": {
+      "source": {
+        "name": "Source"
+      }
+    },
     "switch": {
       "mute": {
         "name": "Mute"

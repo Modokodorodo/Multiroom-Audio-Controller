@@ -28,11 +28,17 @@ DEFAULT_THRESHOLD_DB = -45.0
 FULL_REFRESH_S = 15
 PRESENCE_S = 3
 HARD_MAX_CAP_DB = 0.0
+SETTLE_S = 1.0  # full refresh this long after the last live change (a volume knob being turned)
+NOTIFY_S = 0.2  # live changes update the entities at most this often
 UNIT_RECHECK_S = 30  # how often an offline second unit is asked again
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+class RefreshInterrupted(Exception):
+    """A live change is waiting; the refresh gives way. Not a ClearOneError: nothing failed."""
 
 
 class MultiroomDevice:
@@ -73,6 +79,15 @@ class MultiroomDevice:
         self.hidden_rooms: set[str] = set()  # not shown in the panel (e.g. not wired yet); still polled
         self.last_sound_at: datetime | None = None  # last time a monitored source had sound
         self._op = asyncio.Lock()  # a refresh and a change never interleave
+        # Live changes (set_room_gain_live, select_room_source): per room only the newest value is written,
+        # a running refresh gives way, and one refresh follows when no change came for SETTLE_S.
+        self._want: dict[tuple[str, str], Any] = {}
+        self._want_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self._live = 0  # live changes in progress or waiting
+        self._refreshing = False
+        self._settle_at: float | None = None
+        self._notified_at = 0.0
+        self._notify_timer: asyncio.TimerHandle | None = None
         self._wake = asyncio.Event()
         self._fast_until = 0.0
         self.paused = False
@@ -98,6 +113,20 @@ class MultiroomDevice:
                 cb()
             except Exception:  # a broken listener must not stop the device
                 _LOGGER.exception("Listener failed")
+
+    def _notify_soon(self) -> None:
+        """Notify now, or shortly when that was just done: entities and panel need not follow every step."""
+        loop = asyncio.get_running_loop()
+        wait = self._notified_at + NOTIFY_S - loop.time()
+        if wait <= 0:
+            self._notify_live()
+        elif self._notify_timer is None:
+            self._notify_timer = loop.call_later(wait, self._notify_live)
+
+    def _notify_live(self) -> None:
+        self._notify_timer = None
+        self._notified_at = asyncio.get_running_loop().time()
+        self._notify()
 
     # ---- lifecycle ---------------------------------------------------------------------------
     async def _sleep(self, seconds: float) -> None:
@@ -127,10 +156,17 @@ class MultiroomDevice:
                 delay = 5
                 last_full = loop.time()
                 while not (self.paused or self._restart):
-                    await self._sleep(PRESENCE_S)
+                    due = self._settle_at
+                    await self._sleep(PRESENCE_S if due is None else max(0.0, min(PRESENCE_S, due - loop.time())))
                     if self.paused or self._restart:
                         break
-                    if loop.time() - last_full >= FULL_REFRESH_S:
+                    if self._settle_at is not None:
+                        if loop.time() < self._settle_at:
+                            continue  # still being turned: leave the line free
+                        self._settle_at = None
+                        await self.refresh()
+                        last_full = loop.time()
+                    elif loop.time() - last_full >= FULL_REFRESH_S:
                         await self.refresh()
                         last_full = loop.time()
                     else:
@@ -278,6 +314,10 @@ class MultiroomDevice:
         if self.client is not None:
             self.client.close()
         self.client = None
+        if self._notify_timer is not None:
+            self._notify_timer.cancel()
+            self._notify_timer = None
+        self._settle_at = None
         if self.status == "ready":
             self.status = "disconnected"
 
@@ -292,6 +332,8 @@ class MultiroomDevice:
     async def _q(self, cmd: str, unit: str = MAIN_UNIT) -> str:
         if self.client is None:
             raise ClearOneError("Not connected")
+        if self._refreshing and self._live and self.status == "ready":
+            raise RefreshInterrupted
         return await self.client.query(f"#D{self.unit(unit)['deviceId']} {cmd}")
 
     async def _presence(self) -> None:
@@ -356,25 +398,35 @@ class MultiroomDevice:
 
     async def refresh(self) -> None:
         """Read everything the integration shows (VER doubles as heartbeat). Rooms and inputs of a second
-        unit that does not answer are left out."""
+        unit that does not answer are left out. Gives way to a live change (the old state stays; the live
+        change itself schedules the next refresh)."""
         async with self._op:
-            self.firmware = await self._q("VER")
-            await self._presence()
-            await self._check_units()
-            rooms: dict[str, dict[str, Any]] = {}
-            for room in self.rooms:
-                st = await self._on_unit(room["unit"], self._read_room(room))
-                if st is not None:
-                    rooms[room["id"]] = st
-            inputs: dict[str, dict[str, Any]] = {}
-            for src in self.sources:
-                st = await self._on_unit(src["inputs"][0]["unit"], self._read_input(src))
-                if st is not None:
-                    inputs[src["id"]] = st
-            self.room_state, self.input_state = rooms, inputs
-            await self._levels()
-            self.status, self.error, self.next_retry_at, self.updated_at = "ready", None, None, _now()
+            self._refreshing = True
+            try:
+                await self._refresh()
+            except RefreshInterrupted:
+                return
+            finally:
+                self._refreshing = False
         self._notify()
+
+    async def _refresh(self) -> None:
+        self.firmware = await self._q("VER")
+        await self._presence()
+        await self._check_units()
+        rooms: dict[str, dict[str, Any]] = {}
+        for room in self.rooms:
+            st = await self._on_unit(room["unit"], self._read_room(room))
+            if st is not None:
+                rooms[room["id"]] = st
+        inputs: dict[str, dict[str, Any]] = {}
+        for src in self.sources:
+            st = await self._on_unit(src["inputs"][0]["unit"], self._read_input(src))
+            if st is not None:
+                inputs[src["id"]] = st
+        self.room_state, self.input_state = rooms, inputs
+        await self._levels()
+        self.status, self.error, self.next_retry_at, self.updated_at = "ready", None, None, _now()
 
     async def _on_unit(self, unit: str, coro):
         """Run reads for one unit. A second unit that is offline (or stops answering) gives None."""
@@ -510,10 +562,14 @@ class MultiroomDevice:
             raise ClearOneError("Unknown source")
         return src
 
-    async def set_room_gain(self, room_id: str, gain_db: float, refresh: bool = True) -> None:
-        room = self._room_cfg(room_id)
+    @staticmethod
+    def _check_gain(room: dict[str, Any], gain_db: float) -> None:
         if isinstance(gain_db, bool) or not isinstance(gain_db, (int, float)) or not room["minDb"] <= gain_db <= room["maxDb"]:
             raise ClearOneError(f"Volume must be {room['minDb']} to {room['maxDb']} dB")
+
+    async def set_room_gain(self, room_id: str, gain_db: float, refresh: bool = True) -> None:
+        room = self._room_cfg(room_id)
+        self._check_gain(room, gain_db)
         text = f"{round(gain_db * 2) / 2:.1f}"
         try:
             for ch in room["outputs"]:  # stereo: left and right together
@@ -523,6 +579,55 @@ class MultiroomDevice:
         finally:
             if refresh:
                 await self._safe_refresh()
+
+    async def _newest(self, room_id: str, kind: str, value: Any, write: Callable[[Any], Any]) -> None:
+        """Write `value` unless a newer one for the same room and kind arrives while waiting. Callers whose
+        value was replaced return when the newer one is written."""
+        key = (room_id, kind)
+        self._want[key] = value
+        self._live += 1
+        try:
+            async with self._want_locks.setdefault(key, asyncio.Lock()):
+                if key in self._want:
+                    await write(self._want.pop(key))
+                    self._notify_soon()
+        finally:
+            self._live -= 1
+            if self.client is not None:
+                self._settle_at = asyncio.get_running_loop().time() + SETTLE_S
+                self._wake.set()  # run() plans the refresh
+
+    async def set_room_gain_live(self, room_id: str, gain_db: float) -> None:
+        """Room volume for sliders and knobs: the same validated and confirmed write, without a full
+        refresh (1.2 s) after every step."""
+        room = self._room_cfg(room_id)
+        self._check_gain(room, gain_db)
+
+        async def write(value: float) -> None:
+            await self.set_room_gain(room_id, value, refresh=False)
+            if room_id in self.room_state:
+                self.room_state[room_id]["gainDb"] = round(value * 2) / 2
+
+        await self._newest(room_id, "gain", gain_db, write)
+
+    async def select_room_source(self, room_id: str, source_id: str) -> None:
+        """Play only this source in the room: the others off first, then this one on."""
+        room = self._room_cfg(room_id)
+        if not self.crosspoints(room, self._source_cfg(source_id)):
+            raise ClearOneError(f"{self._source_cfg(source_id)['name']} cannot play in {room['name']}")
+
+        async def write(wanted: str) -> None:
+            for src in sorted(self.sources, key=lambda s: s["id"] == wanted):  # the wanted one last
+                if not self.crosspoints(room, src):
+                    continue
+                on = src["id"] == wanted
+                await self.set_room_source(room_id, src["id"], on, refresh=False)
+                st = self.room_state.get(room_id)
+                if st:
+                    st["crosspoints"][src["id"]] = [v if on else 0 for _q, v in self.crosspoints(room, src)]
+                    st["routes"][src["id"]] = on
+
+        await self._newest(room_id, "source", source_id, write)
 
     async def set_room_mute(self, room_id: str, muted: bool, refresh: bool = True) -> None:
         room = self._room_cfg(room_id)

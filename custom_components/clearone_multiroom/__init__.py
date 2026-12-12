@@ -24,7 +24,8 @@ from .device import MultiroomDevice
 from .power import AutoPower
 from .websocket import async_notify_subscribers, async_register_commands
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.MEDIA_PLAYER, Platform.NUMBER, Platform.SCENE, Platform.SENSOR, Platform.SWITCH]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.MEDIA_PLAYER, Platform.NUMBER, Platform.SCENE, Platform.SELECT,
+             Platform.SENSOR, Platform.SWITCH]
 FRONTEND_DIR = pathlib.Path(__file__).parent / "frontend"
 VERSION = json.loads((pathlib.Path(__file__).parent / "manifest.json").read_text())["version"]
 

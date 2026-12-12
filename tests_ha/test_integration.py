@@ -517,6 +517,18 @@ async def test_living_room_unit_power_and_stereo(hass: HomeAssistant, hass_ws_cl
         assert "#D1 MTRX 11 L 13 O 1" in fake.received and "#D1 MTRX 12 L 13 O 1" in fake.received
         assert hass.states.get("switch.toilet_radio").state == "off"
 
+        # Source select: exactly one source; a mix has no current option.
+        await hass.services.async_call("select", "select_option", {"entity_id": "select.living_room_source", "option": "Radio"}, blocking=True)
+        await asyncio.sleep(0.25)
+        select = hass.states.get("select.living_room_source")
+        assert select.state == "Radio" and select.attributes["sources_on"] == ["Radio"]
+        assert select.attributes["options"] == ["Arylic", "Birds", "Alexa", "Turntable", "Radio"]
+        assert hass.states.get("switch.living_room_turntable").state == "off"
+        await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.living_room_birds"}, blocking=True)
+        await asyncio.sleep(0.25)
+        select = hass.states.get("select.living_room_source")
+        assert select.state == "unknown" and select.attributes["sources_on"] == ["Birds", "Radio"]
+
         ws = await hass_ws_client(hass)
         await ws.send_json({"id": 1, "type": f"{DOMAIN}/subscribe"})
         assert (await ws.receive_json())["success"]

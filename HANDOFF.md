@@ -14,6 +14,12 @@ The Home Assistant integration controls the real ClearOne CONVERGE Pro 880T and 
 
 **Milestone 16: power switch in the panel** (version 0.3.1). Options: `power_entity` (switch / input_boolean / light; the KinCony relay that powers the ClearOne and the amplifier). Panel: ⏻ button with confirmation on switch-off, "switched off" banner with Turn on, "starting up" while connecting. `clearone_multiroom/power` calls homeassistant.turn_on/off, then `device.kick()` retries every 5 s for 3 minutes. Panel subscriptions are now held at hass level and look the device up on every push, so the panel keeps working after the entry reloads. A tests-found bug (state listener without @callback ran in a worker thread) was fixed before release. 9 device + 6 HA tests pass. Not tested with the real relay.
 
+**Version 0.6.0 (2026-12-12): fast volume and a source select, for a SmartKnob.** The owner's SmartKnob (firmware repo `~/Documents/VS/smartknob-firmware`, see "Living room audio app" in its `CLAUDE.md`) controls the Living room through Home Assistant automations.
+- **Live volume:** `device.set_room_gain_live()`, now used by the Volume number, the room speaker and the panel slider. Before, every step ended in a full refresh (1.2 s), so turning a knob lagged. Now per room only the newest value is written (still validated against the cap, written as absolute gain and read back), a running refresh gives way (`RefreshInterrupted`), and `run()` does one refresh 1 s after the last change (`SETTLE_S`). Entities update at most every 0.2 s while turning (`NOTIFY_S`).
+- **`select.<room>_source`** (`select.py`): chooses exactly one source with `device.select_room_source()`: the others off first, then this one on. State `unknown` while none or several are on; attribute `sources_on` lists them. The source switches still mix.
+- No new commands and no whitelist change. Scenes, mute and the source switches work as before.
+- Tests: 16 device + 12 HA tests pass (simulated). With the SmartKnob automations and a simulator slowed to the real refresh time: 23 ms average, 77 ms worst from knob message to gain write. **Not yet tested:** on the real ClearOne, and by ear. Needs installing in Home Assistant (restart).
+
 **Version 0.5.0 (2026-12-12): Radio source.** The user wired a radio to the second unit's L9+L10 and the turntable (via the phono preamp) to L11+L12. New source **Radio** (L9/L10, expansion U) in every room; **Turntable** moved to L11/L12 and expansion V. Two routes written once and confirmed (HARDWARE.md); no signal seen on L9–L12 yet. Until 0.5.0 is installed, the Turntable button of older versions plays the radio inputs, and rooms or scenes saved with Turntable on need a check. This replaces the L9+L10 turntable wiring in the 0.4.0 notes below.
 
 **Version 0.4.3 (2026-12-10):** integration icon in `custom_components/clearone_multiroom/brand/` (icon.png 256 px, icon@2x.png 512 px; a rack DSP with level meters feeding three room speakers, own drawing, no ClearOne logo). Home Assistant 2026.3+ shows local brand images.
@@ -38,11 +44,11 @@ The Home Assistant integration controls the real ClearOne CONVERGE Pro 880T and 
 |---|---|
 | Units | Main unit (#D0, 192.168.1.241) and Living room unit (#D1, via the main unit's session, own relay). |
 | Rooms | Main: Toilet (O1), Kitchen extension (O2), Laundry room (O3), Kitchen (O4), Dining room (O5), Terrace (O6), mono. Second unit: Living room (O13 built-in amplifier; stereo O1+O2 selectable). |
-| Per room | Volume with cap, mute, source on/off (Arylic, Birds, Alexa, Turntable, Radio; sources mix), "Playing" badge. |
+| Per room | Volume with cap, mute, source on/off (Arylic, Birds, Alexa, Turntable, Radio; sources mix), one-source select (entity only), "Playing" badge. |
 | Inputs tab | Input gain per source; AGC on/off and settings in a dialog. Arylic = M1+M2 written together. |
 | Settings | Per-room volume caps (Toilet -25, Kitchen extension -15, Laundry room -20 dB confirmed by the user; Kitchen, Dining room, Terrace -15 dB proposed). |
 | Connection | Status pill, warning banner, automatic reconnect with back-off (5–30 s); no writes are replayed. |
-| Tests | Python: 13 device tests + 12 Home Assistant tests passing. The HA tests need Python 3.12 with `pytest-homeassistant-custom-component` and the pinned `home-assistant-frontend` (e.g. in a venv). |
+| Tests | Python: 16 device tests + 12 Home Assistant tests passing. The HA tests need Python 3.12 with `pytest-homeassistant-custom-component` and the pinned `home-assistant-frontend` (e.g. in a venv). |
 
 See [docs/PROGRESS.md](docs/PROGRESS.md) for the milestone list and code map, and [docs/HARDWARE.md](docs/HARDWARE.md) for every hardware test performed.
 
