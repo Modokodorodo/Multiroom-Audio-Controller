@@ -44,7 +44,7 @@ After each update: restart Home Assistant, then refresh the page.
 
 ### Adapting to your installation
 
-The unit/room/source mapping is set in [`custom_components/clearone_multiroom/const.py`](custom_components/clearone_multiroom/const.py) and currently describes one specific installation: two units on the expansion bus; six mono rooms on the main unit's outputs 1–6 and a Living room on the second unit (built-in amplifier O13, or stereo on O1 + O2); sources Arylic (main M1+M2), Birds (M3), Alexa (M4) and Turntable (second unit L9+L10), crossing between the units over fixed expansion channels. Change `UNITS`, `ROOMS` and `SOURCES` there for another setup, and widen the command whitelist in `clearone.py` (`write_pattern`) for other outputs or inputs.
+The unit/room/source mapping is set in [`custom_components/clearone_multiroom/const.py`](custom_components/clearone_multiroom/const.py) and currently describes one specific installation: two units on the expansion bus; six mono rooms on the main unit's outputs 1–6 and a Living room on the second unit (built-in amplifier O13, or stereo on O1 + O2); sources Arylic (main M1+M2), Birds (M3), Alexa (M4), Turntable (second unit L11+L12) and Radio (second unit L9+L10), crossing between the units over fixed expansion channels. Change `UNITS`, `ROOMS` and `SOURCES` there for another setup, and widen the command whitelist in `clearone.py` (`write_pattern`) for other outputs or inputs.
 
 ## Safety design
 

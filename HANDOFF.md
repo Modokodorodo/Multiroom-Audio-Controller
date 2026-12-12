@@ -1,6 +1,6 @@
 # Handoff
 
-Current state of the project for whoever continues (Claude Code, Codex or a person). Updated 2026-12-10, Europe/Brussels.
+Current state of the project for whoever continues (Claude Code, Codex or a person). Updated 2026-12-12, Europe/Brussels.
 
 ## Status
 
@@ -13,6 +13,8 @@ The Home Assistant integration controls the real ClearOne CONVERGE Pro 880T and 
 **Milestone 15: scenes** (version 0.3.0). Stored in the config entry options (`scenes`); created, updated (rename / capture current state), deleted and applied from the panel's Scenes tab, with quick-apply buttons above the room cards; each scene is a `scene` entity (added/removed live). Applying: per room, mute first, sources, volume clamped to today's cap, unmute last; only differing values are written; one refresh at the end. Tests: 9 device + 5 Home Assistant tests pass (simulated). Not yet tested on hardware or in the user's Home Assistant.
 
 **Milestone 16: power switch in the panel** (version 0.3.1). Options: `power_entity` (switch / input_boolean / light; the KinCony relay that powers the ClearOne and the amplifier). Panel: ⏻ button with confirmation on switch-off, "switched off" banner with Turn on, "starting up" while connecting. `clearone_multiroom/power` calls homeassistant.turn_on/off, then `device.kick()` retries every 5 s for 3 minutes. Panel subscriptions are now held at hass level and look the device up on every push, so the panel keeps working after the entry reloads. A tests-found bug (state listener without @callback ran in a worker thread) was fixed before release. 9 device + 6 HA tests pass. Not tested with the real relay.
+
+**Version 0.5.0 (2026-12-12): Radio source.** The user wired a radio to the second unit's L9+L10 and the turntable (via the phono preamp) to L11+L12. New source **Radio** (L9/L10, expansion U) in every room; **Turntable** moved to L11/L12 and expansion V. Two routes written once and confirmed (HARDWARE.md); no signal seen on L9–L12 yet. Until 0.5.0 is installed, the Turntable button of older versions plays the radio inputs, and rooms or scenes saved with Turntable on need a check. This replaces the L9+L10 turntable wiring in the 0.4.0 notes below.
 
 **Version 0.4.3 (2026-12-10):** integration icon in `custom_components/clearone_multiroom/brand/` (icon.png 256 px, icon@2x.png 512 px; a rack DSP with level meters feeding three room speakers, own drawing, no ClearOne logo). Home Assistant 2026.3+ shows local brand images.
 
@@ -36,7 +38,7 @@ The Home Assistant integration controls the real ClearOne CONVERGE Pro 880T and 
 |---|---|
 | Units | Main unit (#D0, 192.168.1.241) and Living room unit (#D1, via the main unit's session, own relay). |
 | Rooms | Main: Toilet (O1), Kitchen extension (O2), Laundry room (O3), Kitchen (O4), Dining room (O5), Terrace (O6), mono. Second unit: Living room (O13 built-in amplifier; stereo O1+O2 selectable). |
-| Per room | Volume with cap, mute, source on/off (Arylic, Birds, Alexa, Turntable; sources mix), "Playing" badge. |
+| Per room | Volume with cap, mute, source on/off (Arylic, Birds, Alexa, Turntable, Radio; sources mix), "Playing" badge. |
 | Inputs tab | Input gain per source; AGC on/off and settings in a dialog. Arylic = M1+M2 written together. |
 | Settings | Per-room volume caps (Toilet -25, Kitchen extension -15, Laundry room -20 dB confirmed by the user; Kitchen, Dining room, Terrace -15 dB proposed). |
 | Connection | Status pill, warning banner, automatic reconnect with back-off (5–30 s); no writes are replayed. |

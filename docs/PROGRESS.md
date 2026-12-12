@@ -23,6 +23,7 @@ Updated 2026-10-16 (Europe/Brussels).
 | 23 | Second unit: Living room and Turntable | Claude Code | Second 880T (#D1) over the expansion bus; Living room room (O13, stereo O1+O2 selectable); Turntable source (L9+L10); expansion routes set up; second power switch with "switch on with the main unit" (v0.4.0). |
 | 24 | Power icon on phones | Claude Code | The ⏻ character was missing from Android fonts; the power buttons now draw the icon (v0.4.1). |
 | 25 | Sync switch in Settings | Claude Code | "Switch on with the main unit" moved from the main view to Settings → Auto power (v0.4.2). |
+| 27 | Radio source | Claude Code | Radio on the second unit's L9+L10 (expansion U); Turntable moved to L11+L12 (expansion V) (v0.5.0). |
 | 26 | Integration icon | Claude Code | `brand/icon.png` and `icon@2x.png` for Home Assistant 2026.3+ (v0.4.3). |
 | 22 | Settings tabs | Claude Code | Rooms (show/hide, caps), Auto power, Devices, Connection in the panel; hidden rooms (v0.3.6). |
 | 21 | Mac app removed | Claude Code | Only the Home Assistant integration remains. |

@@ -59,7 +59,7 @@ def _xp(channel, group, on):
 # "feeds": per unit, how the source reaches that unit's matrix: "mono", or "left" + "right".
 # Mic inputs are switched on with 3 (non-gated); processing, line and expansion channels with 1.
 # Expansion channels (set up once on 2026-12-10, docs/HARDWARE.md): P/Q Arylic L/R, R Birds, T Alexa
-# (main unit -> Living room unit), U Turntable L+R (Living room unit -> main unit).
+# (main unit -> Living room unit), U Radio L+R, V Turntable L+R (Living room unit -> main unit; V added 2026-12-12).
 SOURCES = [
     {"id": "arylic", "name": "Arylic",
      "inputs": [{"unit": MAIN_UNIT, "channel": 1, "group": "M"}, {"unit": MAIN_UNIT, "channel": 2, "group": "M"}],
@@ -69,8 +69,13 @@ SOURCES = [
      "feeds": {MAIN_UNIT: {"mono": _xp(3, "M", 3)}, SECOND_UNIT: {"mono": _xp("R", "E", 1)}}},
     {"id": "alexa", "name": "Alexa", "inputs": [{"unit": MAIN_UNIT, "channel": 4, "group": "M"}],
      "feeds": {MAIN_UNIT: {"mono": _xp(4, "M", 3)}, SECOND_UNIT: {"mono": _xp("T", "E", 1)}}},
-    # Kenwood KD-1033 through a phono preamp into line inputs 9 (L) and 10 (R). No AGC on a turntable.
+    # Kenwood KD-1033 through a phono preamp into line inputs 11 (L) and 12 (R). No AGC on a turntable.
     {"id": "turntable", "name": "Turntable", "agc": False,
+     "inputs": [{"unit": SECOND_UNIT, "channel": 11, "group": "L"}, {"unit": SECOND_UNIT, "channel": 12, "group": "L"}],
+     "feeds": {MAIN_UNIT: {"mono": _xp("V", "E", 1)},
+               SECOND_UNIT: {"left": _xp(11, "L", 1), "right": _xp(12, "L", 1)}}},
+    # Radio (line level) into line inputs 9 (L) and 10 (R).
+    {"id": "radio", "name": "Radio", "agc": False,
      "inputs": [{"unit": SECOND_UNIT, "channel": 9, "group": "L"}, {"unit": SECOND_UNIT, "channel": 10, "group": "L"}],
      "feeds": {MAIN_UNIT: {"mono": _xp("U", "E", 1)},
                SECOND_UNIT: {"left": _xp(9, "L", 1), "right": _xp(10, "L", 1)}}},

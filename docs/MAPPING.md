@@ -38,14 +38,15 @@ Every room may play every source; sources mix (independent on/off per room).
 | Arylic | Processing A (1) | Expansion P (L) + Q (R) (1) | main M1 + M2, written together | Arylic L/R summed in processing A for the main rooms (Console screenshot: block A labelled "Arylic"); sent as L/R over the bus, so it is stereo in a stereo Living room. Its own volume stays at 100 % (user decision). |
 | Birds | M3 (3, mic non-gated) | Expansion R (1) | main M3 | |
 | Alexa | M4 (3) | Expansion T (1) | main M4 | |
-| Turntable | Expansion U (1) | second unit L9 (L) + L10 (R) (1) | second unit L9 + L10, written together; no AGC | Kenwood KD-1033 through a phono (RIAA) preamp into the line inputs (user, 2026-12-10). |
+| Turntable | Expansion V (1) | second unit L11 (L) + L12 (R) (1) | second unit L11 + L12, written together; no AGC | Kenwood KD-1033 through a phono (RIAA) preamp, 3.5 mm jack cable (user, 2026-12-12; planned on L9 + L10 before that). |
+| Radio | Expansion U (1) | second unit L9 (L) + L10 (R) (1) | second unit L9 + L10, written together; no AGC | Radio on the RCA cable (user, 2026-12-12). |
 
 A stereo source into a mono room switches both legs on (summed); a mono source into a stereo room goes to both sides.
 
 ## Expansion bus
 
-Set up once on 2026-12-10 (user-approved, docs/HARDWARE.md): main unit M1 → P, M2 → Q, M3 → R, M4 → T; second unit L9 + L10 → U. The second unit's former fixed route expansion O → O13 (Arylic + Alexa mix) was switched off. Expansion O and S (main unit O9–O12) are not used by the app and are left alone.
+Set up once on 2026-12-10 (user-approved, docs/HARDWARE.md): main unit M1 → P, M2 → Q, M3 → R, M4 → T; second unit L9 + L10 → U (Radio). Added 2026-12-12: second unit L11 + L12 → V (Turntable). The second unit's former fixed route expansion O → O13 (Arylic + Alexa mix) was switched off. Expansion O and S (main unit O9–O12) are not used by the app and are left alone.
 
 ## Preserved, never changed by the app
 
-Crosspoint levels (all 0 dB for these routes), routes to O7–O12, other inputs routed to O5/O6 (M5, M6), processing blocks B–H, faders, expansion routes other than the ones above, telco routes, filters, compressors, delays, presets and macros. On the second unit: its M1 + M2 → processing A ("Up2Stream Pro") → O1–O6 routes (these will play on the stereo amplifier once it is on O1/O2; switch them off in Console if nothing is connected to M1/M2), and everything except the Living room's outputs, its source crosspoints and L9/L10 gain.
+Crosspoint levels (all 0 dB for these routes), routes to O7–O12, other inputs routed to O5/O6 (M5, M6), processing blocks B–H, faders, expansion routes other than the ones above, telco routes, filters, compressors, delays, presets and macros. On the second unit: its M1 + M2 → processing A ("Up2Stream Pro") → O1–O6 routes (these will play on the stereo amplifier once it is on O1/O2; switch them off in Console if nothing is connected to M1/M2), and everything except the Living room's outputs, its source crosspoints and L9–L12 gain.

@@ -46,11 +46,11 @@ Factory credential values are intentionally absent from project documentation/co
 | `AGC n M [0/1]` | AGC on/off, M1–M4 | explicit 0/1 |
 | `AGCSET n M [thr tgt resp gain]` | AGC settings, M1–M4 | thr -50..0, tgt -30..20 (integers), resp 0.10..10.00 s, gain 0..18 dB |
 | `MTRX`, `ADPRESENT` | routing and audio presence reads | read only |
-| `MTRX U E n O [0/1]` | Turntable (expansion U) to main-unit room, outputs 1–6 | 0/1 |
+| `MTRX U/V E n O [0/1]` | Radio (expansion U) / Turntable (expansion V) to main-unit room, outputs 1–6 | 0/1 |
 | `#D1 GAIN 13/1/2 O`, `#D1 MUTE 13/1/2 O` | Living room volume and mute (O13 mono; O1+O2 stereo, written together) | absolute / explicit 0/1 |
 | `#D1 MTRX P/Q/R/T E 13/1/2 O [0/1]` | Arylic L/R, Birds, Alexa from the bus to the Living room | 0/1 |
-| `#D1 MTRX 9/10 L 13/1/2 O [0/1]` | Turntable to the Living room | 0/1 |
-| `#D1 GAIN 9/10 L [x.x A]` | Turntable input gain (L9 + L10 together) | absolute, -40..+15 dB |
+| `#D1 MTRX 9/10/11/12 L 13/1/2 O [0/1]` | Radio (L9 + L10) / Turntable (L11 + L12) to the Living room | 0/1 |
+| `#D1 GAIN 9/10/11/12 L [x.x A]` | Radio (L9 + L10) / Turntable (L11 + L12) input gain, each pair together | absolute, -40..+15 dB |
 
 Writes are scoped per unit in `write_pattern(main, second)` (`clearone.py`); the second unit may only get the commands above.
 

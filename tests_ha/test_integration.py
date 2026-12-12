@@ -514,7 +514,8 @@ async def test_living_room_unit_power_and_stereo(hass: HomeAssistant, hass_ws_cl
         assert hass.states.get("switch.toilet_turntable").state == "off"
         assert hass.states.get("media_player.living_room") is not None
         await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.living_room_turntable"}, blocking=True)
-        assert "#D1 MTRX 9 L 13 O 1" in fake.received and "#D1 MTRX 10 L 13 O 1" in fake.received
+        assert "#D1 MTRX 11 L 13 O 1" in fake.received and "#D1 MTRX 12 L 13 O 1" in fake.received
+        assert hass.states.get("switch.toilet_radio").state == "off"
 
         ws = await hass_ws_client(hass)
         await ws.send_json({"id": 1, "type": f"{DOMAIN}/subscribe"})

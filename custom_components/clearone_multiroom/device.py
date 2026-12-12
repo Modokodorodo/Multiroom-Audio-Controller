@@ -562,7 +562,7 @@ class MultiroomDevice:
             raise ClearOneError(f"Input gain must be {lo} to {hi} dB")
         text = f"{round(gain_db * 2) / 2:.1f}"
         try:
-            for i in src["inputs"]:  # Arylic: M1 and M2 together; Turntable: L9 and L10
+            for i in src["inputs"]:  # Arylic: M1 and M2 together; Radio: L9 and L10
                 q = f"GAIN {i['channel']} {i['group']}"
                 await self._change(f"{q} {text} A", q,
                                    lambda r: bool(_GAIN.fullmatch(r)) and float(_GAIN.fullmatch(r)[1]) == float(text),

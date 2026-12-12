@@ -170,3 +170,14 @@ Expansion O and S routes (first unit's O9–O12) and the second unit's M1+M2 →
 The new device code (writes blocked in the test script) connected in 1.2 s and read all seven rooms: main O1–O6 as before (Toilet -32.5, Kitchen extension -32.0, Laundry room -32.0, Kitchen -47.5, Dining room -38.5, Terrace -30.0 dB), Living room = second unit O13 "Speaker" -20.0 dB, unmuted, no sources on. Inputs: Arylic M1+M2 10 dB (AGC on, level -60.9), Birds -5 dB (-16.4), Alexa 0 dB (-80.6), Turntable L9+L10 0 dB (no AGC read; level -86.7, nothing connected yet). Level poll 0.11 s. The stereo layout read O1 "Output 1" -20.0 dB with all eight Living room crosspoints off.
 
 **Not yet tested on hardware (a test run through the code was blocked by the agent's permission check, pending the user's go-ahead):** the new write kinds — `#D1 GAIN 13 O`, `#D1 MUTE 13 O`, `#D1 MTRX R E 13 O`, `#D1 MTRX 9/10 L 13 O`, `#D0 MTRX U E 1 O`, `#D1 GAIN 9/10 L` — each to be changed once, read back and restored. Also untested: behaviour when the second unit's relay switches it off (simulated only).
+
+## Radio on L9 + L10, Turntable on L11 + L12 (2026-12-12, user-requested one-time writes, hardware-confirmed)
+
+The user wired the radio to the second unit's line inputs 9 (L) + 10 (R) and the turntable's phono preamp to 11 (L) + 12 (R). Read first: L9–L12 gain 0 dB, unmuted, no signal (-81…-89 dB), not routed to O1, O2 or O13; L9 + L10 → expansion U already on; expansion V unused on both units. Each write was sent once and confirmed by readback 0.5 s later.
+
+| Command | Before | After | Purpose |
+|---|---|---|---|
+| `#D1 MTRX 11 L V E 1` | 0 | 1 | Turntable L → expansion V |
+| `#D1 MTRX 12 L V E 1` | 0 | 1 | Turntable R → expansion V (mono sum for the first unit's rooms) |
+
+L9 + L10 → expansion U was left on and now carries the Radio. Nothing else was written. Which source is on which input is the user's report; not verified by signal, since neither was playing. The room and gain writes for L11/L12 and expansion V (`#D1 MTRX 11/12 L 13 O`, `#D0 MTRX V E 1 O`, `#D1 GAIN 11/12 L`) are tested in simulation only.

@@ -23,12 +23,12 @@ def write_pattern(main: str = "0", second: str = "1") -> re.Pattern[str]:
     """The few settings the integration may change, per unit (device ID on the expansion bus)."""
     return re.compile(
         rf"#D{main} (?:GAIN [1-6] O {_DB}|MUTE [1-6] O [01]"
-        rf"|MTRX A P [1-6] O [01]|MTRX [34] M [1-6] O [03]|MTRX U E [1-6] O [01]"
+        rf"|MTRX A P [1-6] O [01]|MTRX [34] M [1-6] O [03]|MTRX [UV] E [1-6] O [01]"
         rf"|GAIN [1-4] M {_DB}|AGC [1-4] M [01]"
         r"|AGCSET [1-4] M -?[0-9]{1,2} -?[0-9]{1,2} [0-9]{1,2}\.[0-9]{2} [0-9]{1,2}\.[0-9]{2})"
-        # Second unit: Living room outputs (13 mono, 1+2 stereo), sources via expansion and the turntable.
+        # Second unit: Living room outputs (13 mono, 1+2 stereo), sources via expansion, radio and turntable.
         rf"|#D{second} (?:GAIN (?:1|2|13) O {_DB}|MUTE (?:1|2|13) O [01]"
-        rf"|MTRX [PQRT] E (?:1|2|13) O [01]|MTRX (?:9|10) L (?:1|2|13) O [01]|GAIN (?:9|10) L {_DB})"
+        rf"|MTRX [PQRT] E (?:1|2|13) O [01]|MTRX (?:9|1[0-2]) L (?:1|2|13) O [01]|GAIN (?:9|1[0-2]) L {_DB})"
     )
 
 

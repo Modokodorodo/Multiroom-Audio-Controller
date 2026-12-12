@@ -45,15 +45,16 @@ class FakeClearOne:
             self.v[f"MTRX A P {o} O"] = "1" if o <= 3 else "0"
             self.v[f"MTRX 3 M {o} O"] = "3" if o == 1 else "0"
             self.v[f"MTRX 4 M {o} O"] = "0"
-            self.v[f"MTRX U E {o} O"] = "0"  # turntable from the second unit
+            self.v[f"MTRX U E {o} O"] = self.v[f"MTRX V E {o} O"] = "0"  # radio, turntable from the second unit
         # Second unit (#D1) as read on 2026-12-10, after the expansion routes were set up.
         self.online1 = True
         self.v1 = {"VER": "4.4.0.31", "GAIN 13 O": "-20.00 A", "MUTE 13 O": "0", "LABEL 13 O 0": "Speaker",
                    "GAIN 1 O": "-20.00 A", "GAIN 2 O": "-22.00 A", "MUTE 1 O": "0", "MUTE 2 O": "0",
                    "LABEL 1 O 0": "Output 1", "LABEL 2 O 0": "Output 2",
-                   "GAIN 9 L": "0.00 A", "GAIN 10 L": "0.00 A", "LVL 9 L I": "-85.40", "LVL 10 L I": "-86.87"}
+                   "GAIN 9 L": "0.00 A", "GAIN 10 L": "0.00 A", "LVL 9 L I": "-85.40", "LVL 10 L I": "-86.87",
+                   "GAIN 11 L": "0.00 A", "GAIN 12 L": "0.00 A", "LVL 11 L I": "-85.40", "LVL 12 L I": "-86.87"}
         for o in (1, 2, 13):
-            for src in ("P E", "Q E", "R E", "T E", "9 L", "10 L"):
+            for src in ("P E", "Q E", "R E", "T E", "9 L", "10 L", "11 L", "12 L"):
                 self.v1[f"MTRX {src} {o} O"] = "0"
 
     async def start(self) -> int:
@@ -136,7 +137,8 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
                     "#D0 GAIN 5 M -10.0 A", "#D0 AGC 1 M 2", "#D0 AGCSET 1 M -25 0 2 18", "#D0 MTRXCLEAR",
                     "#D0 MUTE 1 O 1\n", "#D0 GAIN 13 O -30.0 A", "#D1 GAIN 3 O -30.0 A", "#D1 MTRX O E 13 O 1",
                     "#D1 MTRX 1 M 13 O 3", "#D1 MTRX A P 1 O 1", "#D0 MTRX P E 1 O 1", "#D1 GAIN 9 L 3.0",
-                    "#D1 AGC 9 L 1", "#D2 MUTE 1 O 1", "#D0 MTRX U E 7 O 1"]:
+                    "#D1 AGC 9 L 1", "#D2 MUTE 1 O 1", "#D0 MTRX U E 7 O 1", "#D0 MTRX V E 7 O 1",
+                    "#D1 MTRX 11 L V E 0", "#D1 GAIN 13 L 0.0 A"]:
             with self.assertRaisesRegex(ClearOneError, "Refused write"):
                 await c.write(bad)
         self.assertEqual(await c.query("#D0 VER"), "4.4.0.31")
@@ -181,11 +183,11 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
         toilet = s["rooms"][0]
         self.assertEqual((toilet["gainDb"], toilet["muted"], toilet["deviceLabel"]), (-35.0, False, "WC"))
         self.assertEqual([(m["id"], m["on"], m["present"]) for m in toilet["mix"]],
-                         [("arylic", True, True), ("birds", True, True), ("alexa", False, False), ("turntable", False, False)])
+                         [("arylic", True, True), ("birds", True, True), ("alexa", False, False), ("turntable", False, False), ("radio", False, False)])
         self.assertEqual(toilet["playing"], ["Arylic", "Birds"])
         self.assertEqual([(i["id"], i["gainDb"], i["agc"], i["present"]) for i in s["inputs"]],
                          [("arylic", 10.0, True, True), ("birds", -5.0, False, True), ("alexa", 0.0, True, False),
-                          ("turntable", 0.0, None, False)])
+                          ("turntable", 0.0, None, False), ("radio", 0.0, None, False)])
         living = s["rooms"][6]
         self.assertEqual((living["unit"], living["outputs"], living["online"], living["gainDb"], living["deviceLabel"]),
                          ("living", [13], True, -20.0, "Speaker"))
@@ -252,7 +254,7 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
         d.on_scenes_changed = saved.append
         sid = d.save_scene("Downstairs", ["kitchen-ext", "laundry"])
         self.assertEqual(saved[-1][0]["rooms"]["laundry"], {"gainDb": -30.0, "muted": False,
-                         "sources": {"arylic": True, "birds": False, "alexa": False, "turntable": False}})
+                         "sources": {"arylic": True, "birds": False, "alexa": False, "turntable": False, "radio": False}})
         for bad in [lambda: d.save_scene("downstairs", ["laundry"]), lambda: d.save_scene("", ["laundry"]),
                     lambda: d.save_scene("X", []), lambda: d.save_scene("Y", ["nope"]), lambda: d.update_scene("nope")]:
             with self.assertRaises(ClearOneError):
@@ -280,13 +282,13 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_sound_detection_threshold_and_ignored_sources(self) -> None:
         d = await self.make()
-        self.assertEqual(d.levels, {"arylic": -30.0, "birds": -40.0, "alexa": -80.0, "turntable": -85.4})
+        self.assertEqual(d.levels, {"arylic": -30.0, "birds": -40.0, "alexa": -80.0, "turntable": -85.4, "radio": -85.4})
         # Monitored = not ignored and switched on in an unmuted room (Alexa is routed nowhere here).
         self.assertEqual(d.monitored_sources(), ["arylic", "birds"])
         self.assertIsNotNone(d.last_sound_at)
         s = d.state()
         self.assertEqual([(i["id"], i["levelDb"], i["present"]) for i in s["inputs"]],
-                         [("arylic", -30.0, True), ("birds", -40.0, True), ("alexa", -80.0, False), ("turntable", -85.4, False)])
+                         [("arylic", -30.0, True), ("birds", -40.0, True), ("alexa", -80.0, False), ("turntable", -85.4, False), ("radio", -85.4, False)])
         # Arylic paused: only noise left. Birds is ignored, so nothing counts as sound any more.
         self.fake.v.update({"LVL 1 M I": "-61.00", "LVL 2 M I": "-62.00"})
         d.ignored_sources = {"birds"}
@@ -316,15 +318,15 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
         await d.set_room_source("living-room", "arylic", True)  # stereo source into the mono amplifier: L and R
         await d.set_room_source("living-room", "birds", True)
         await d.set_room_source("living-room", "turntable", True)
-        await d.set_room_source("toilet", "turntable", True)  # via expansion U on the main unit
-        await d.set_input_gain("turntable", 6)  # L9 and L10 together
+        await d.set_room_source("toilet", "turntable", True)  # via expansion V on the main unit
+        await d.set_input_gain("turntable", 6)  # L11 and L12 together
         with self.assertRaisesRegex(ClearOneError, "no automatic gain"):
             await d.set_input_agc("turntable", True)
         writes = [l for l in self.fake.received[n:] if re.search(r" (-?[0-9.]+ A|[0-9])$", l) and "LABEL" not in l
                   and not re.fullmatch(r"#D[01] (GAIN [0-9]+ [OML]|MUTE [0-9]+ O|MTRX \S+ \S+ [0-9]+ O)", l)]
         self.assertEqual(writes, ["#D1 GAIN 13 O -30.0 A", "#D1 MUTE 13 O 1", "#D1 MTRX P E 13 O 1", "#D1 MTRX Q E 13 O 1",
-                                  "#D1 MTRX R E 13 O 1", "#D1 MTRX 9 L 13 O 1", "#D1 MTRX 10 L 13 O 1",
-                                  "#D0 MTRX U E 1 O 1", "#D1 GAIN 9 L 6.0 A", "#D1 GAIN 10 L 6.0 A"])
+                                  "#D1 MTRX R E 13 O 1", "#D1 MTRX 11 L 13 O 1", "#D1 MTRX 12 L 13 O 1",
+                                  "#D0 MTRX V E 1 O 1", "#D1 GAIN 11 L 6.0 A", "#D1 GAIN 12 L 6.0 A"])
         living = d.room("living-room")
         self.assertEqual((living["gainDb"], living["muted"], [m["id"] for m in living["mix"] if m["on"]]),
                          (-30.0, True, ["arylic", "birds", "turntable"]))
@@ -339,7 +341,7 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
         await d.refresh()
         living = d.room("living-room")
         self.assertEqual((living["outputs"], living["stereo"], living["gainDb"], [m["on"] for m in living["mix"]]),
-                         ([1, 2], True, -20.0, [False, False, False, False]))
+                         ([1, 2], True, -20.0, [False] * 5))
         n = len(self.fake.received)
         await d.set_room_source("living-room", "arylic", True)
         await d.set_room_source("living-room", "alexa", True)  # mono source into both sides
@@ -348,8 +350,16 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
         writes = [l for l in self.fake.received[n:] if re.search(r" (-?[0-9.]+ A|[0-9])$", l) and "LABEL" not in l
                   and not re.fullmatch(r"#D[01] (GAIN [0-9]+ [OML]|MUTE [0-9]+ O|MTRX \S+ \S+ [0-9]+ O)", l)]
         self.assertEqual(writes, ["#D1 MTRX P E 1 O 1", "#D1 MTRX Q E 2 O 1", "#D1 MTRX T E 1 O 1", "#D1 MTRX T E 2 O 1",
-                                  "#D1 MTRX 9 L 1 O 1", "#D1 MTRX 10 L 2 O 1", "#D1 GAIN 1 O -25.0 A", "#D1 GAIN 2 O -25.0 A"])
-        self.assertEqual(self.fake.v1["MTRX 9 L 13 O"], "1")  # the mono route is left as it was
+                                  "#D1 MTRX 11 L 1 O 1", "#D1 MTRX 12 L 2 O 1", "#D1 GAIN 1 O -25.0 A", "#D1 GAIN 2 O -25.0 A"])
+        self.assertEqual(self.fake.v1["MTRX 11 L 13 O"], "1")  # the mono route is left as it was
+        # Radio has its own inputs (L9 + L10) and expansion channel (U).
+        n = len(self.fake.received)
+        await d.set_room_source("living-room", "radio", True)
+        await d.set_room_source("toilet", "radio", True)
+        await d.set_input_gain("radio", 3)
+        for cmd in ("#D1 MTRX 9 L 1 O 1", "#D1 MTRX 10 L 2 O 1", "#D0 MTRX U E 1 O 1", "#D1 GAIN 9 L 3.0 A", "#D1 GAIN 10 L 3.0 A"):
+            self.assertIn(cmd, self.fake.received[n:])
+        self.assertEqual(self.fake.v1["GAIN 11 L"], "6.00 A")  # the turntable is untouched
         d.close()
 
     async def test_second_unit_switched_off(self) -> None:
