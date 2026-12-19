@@ -304,6 +304,15 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
         self.fake.v["LVL 1 M I"] = "-20.00"
         await d.poll_presence()
         self.assertIsNotNone(d.last_sound_at)
+        # The presence bitmap is hexadecimal ("F" = inputs 1-4); an odd reply keeps the connection.
+        self.fake.v["ADPRESENT"] = "F 0 0 0 0"
+        await d.poll_presence()
+        self.assertEqual((d.presence_bits, d.status), (0xF, "ready"))
+        self.fake.v["ADPRESENT"] = "?"
+        await d.poll_presence()
+        self.assertEqual((d.presence_bits, d.status), (None, "ready"))
+        self.fake.v["ADPRESENT"] = "5 0 0 0 0"
+        await d.poll_presence()
         # A source switched on only in muted rooms does not count.
         for room in ("toilet", "kitchen-ext", "laundry"):
             await d.set_room_mute(room, True)

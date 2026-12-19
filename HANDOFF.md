@@ -1,6 +1,6 @@
 # Handoff
 
-Current state of the project for whoever continues (Claude Code, Codex or a person). Updated 2026-12-12, Europe/Brussels.
+Current state of the project for whoever continues (Claude Code, Codex or a person). Updated 2026-12-19, Europe/Brussels.
 
 ## Status
 
@@ -13,6 +13,8 @@ The Home Assistant integration controls the real ClearOne CONVERGE Pro 880T and 
 **Milestone 15: scenes** (version 0.3.0). Stored in the config entry options (`scenes`); created, updated (rename / capture current state), deleted and applied from the panel's Scenes tab, with quick-apply buttons above the room cards; each scene is a `scene` entity (added/removed live). Applying: per room, mute first, sources, volume clamped to today's cap, unmute last; only differing values are written; one refresh at the end. Tests: 9 device + 5 Home Assistant tests pass (simulated). Not yet tested on hardware or in the user's Home Assistant.
 
 **Milestone 16: power switch in the panel** (version 0.3.1). Options: `power_entity` (switch / input_boolean / light; the KinCony relay that powers the ClearOne and the amplifier). Panel: ⏻ button with confirmation on switch-off, "switched off" banner with Turn on, "starting up" while connecting. `clearone_multiroom/power` calls homeassistant.turn_on/off, then `device.kick()` retries every 5 s for 3 minutes. Panel subscriptions are now held at hass level and look the device up on every push, so the panel keeps working after the entry reloads. A tests-found bug (state listener without @callback ran in a worker thread) was fixed before release. 9 device + 6 HA tests pass. Not tested with the real relay.
+
+**Version 0.6.1 (2026-12-19): fix for `invalid literal for int() with base 10: 'F'`.** The `ADPRESENT` input bitmap is hexadecimal; with Arylic and Alexa both playing the device answered `F` and every presence poll failed, so the connection showed an error with last known values. Now parsed as hex; an odd reply leaves presence unknown instead of failing the connection. No new commands. 16 device + 12 HA tests pass (simulated). Needs installing in Home Assistant.
 
 **Version 0.6.0 (2026-12-12): fast volume and a source select, for a SmartKnob.** The owner's SmartKnob (firmware repo `~/Documents/VS/smartknob-firmware`, see "Living room audio app" in its `CLAUDE.md`) controls the Living room through Home Assistant automations.
 - **Live volume:** `device.set_room_gain_live()`, now used by the Volume number, the room speaker and the panel slider. Before, every step ended in a full refresh (1.2 s), so turning a knob lagged. Now per room only the newest value is written (still validated against the cap, written as absolute gain and read back), a running refresh gives way (`RefreshInterrupted`), and `run()` does one refresh 1 s after the last change (`SETTLE_S`). Entities update at most every 0.2 s while turning (`NOTIFY_S`).

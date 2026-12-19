@@ -181,3 +181,7 @@ The user wired the radio to the second unit's line inputs 9 (L) + 10 (R) and the
 | `#D1 MTRX 12 L V E 1` | 0 | 1 | Turntable R → expansion V (mono sum for the first unit's rooms) |
 
 L9 + L10 → expansion U was left on and now carries the Radio. Nothing else was written. Which source is on which input is the user's report; not verified by signal, since neither was playing. The room and gain writes for L11/L12 and expansion V (`#D1 MTRX 11/12 L 13 O`, `#D0 MTRX V E 1 O`, `#D1 GAIN 11/12 L`) are tested in simulation only.
+
+## Audio presence bitmap is hexadecimal (2026-12-19, user report)
+
+With the Arylic and Alexa playing at the same time in different rooms, the panel showed `invalid literal for int() with base 10: 'F'` and kept the last known values: `ADPRESENT` answered with `F` as its first field (inputs 1–4 present: Arylic L/R, Birds, Alexa). The bitmap is hexadecimal, which the serial guide does not state; earlier replies (`7`, `5`) happened to be valid decimal too. Fixed in 0.6.1: parsed as hex, and an unparseable reply now leaves presence unknown instead of dropping the connection. Read only; confirmed in simulation, not yet re-read on the device.

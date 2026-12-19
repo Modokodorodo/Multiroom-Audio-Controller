@@ -54,7 +54,7 @@ Factory credential values are intentionally absent from project documentation/co
 
 Writes are scoped per unit in `write_pattern(main, second)` (`clearone.py`); the second unit may only get the commands above.
 
-`ADPRESENT` reply observed as `7 0 0 0 0`; the first field is the input bitmap (input 1 = lsb), the remaining fields are not interpreted.
+`ADPRESENT` reply observed as `7 0 0 0 0` and, on 2026-12-19 with Arylic and Alexa playing, `F ...`: the first field is the input bitmap in **hexadecimal** (input 1 = lsb; the guide does not say so), the remaining fields are not interpreted.
 
 ## Observed on actual hardware — login detail (2026-10-16)
 

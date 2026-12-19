@@ -337,10 +337,16 @@ class MultiroomDevice:
         return await self.client.query(f"#D{self.unit(unit)['deviceId']} {cmd}")
 
     async def _presence(self) -> None:
-        bits = int((await self._q("ADPRESENT")).split(" ")[0])
-        if not 0 <= bits <= 0xFFFF:
-            raise ClearOneError("Unparseable audio presence")
-        self.presence_bits = bits
+        # The input bitmap is hexadecimal: "7" = inputs 1-3, "F" = inputs 1-4 (seen 2026-12-19 with
+        # Arylic and Alexa playing). Presence is only a fallback indicator, so an odd reply must not
+        # drop the connection: the bitmap is then left unknown.
+        reply = await self._q("ADPRESENT")
+        field = reply.split(" ")[0]
+        if not re.fullmatch(r"[0-9A-Fa-f]{1,4}", field):
+            _LOGGER.debug("ClearOne %s: unparseable audio presence %r", self.host, reply)
+            self.presence_bits = None
+            return
+        self.presence_bits = int(field, 16)
 
     async def _levels(self) -> None:
         levels = {}
